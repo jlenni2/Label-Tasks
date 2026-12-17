@@ -10,9 +10,19 @@ namespace FeatureLineSpotLabels
     /// </summary>
     internal static class LabelScale
     {
-        /// <summary>Drawing linear unit, from INSUNITS (Civil 3D keeps it in step with its drawing settings).</summary>
+        /// <summary>
+        /// Drawing linear unit. Civil 3D's own setting (Drawing Settings > Units and Zone) comes first;
+        /// INSUNITS is only a fallback, because templates often leave it at 0 (unitless).
+        /// </summary>
         public static LinearUnit DrawingUnit(Database db)
         {
+            // VERIFY: Settings.DrawingSettings.UnitZoneSettings.DrawingUnits property path.
+            // ToString on the enum avoids depending on exact value names (Feet, Meters, ...).
+            string civilUnits = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db)
+                .Settings.DrawingSettings.UnitZoneSettings.DrawingUnits.ToString();
+            if (civilUnits.Contains("Feet") || civilUnits.Contains("Foot")) return LinearUnit.Feet;
+            if (civilUnits.Contains("Meter")) return LinearUnit.Meters;
+
             // ToString on the enum covers both Feet and USSurveyFeet without naming each value.
             string units = db.Insunits.ToString();
             if (units.Contains("Feet")) return LinearUnit.Feet;
