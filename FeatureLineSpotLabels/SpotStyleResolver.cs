@@ -5,19 +5,21 @@ using Autodesk.AutoCAD.Geometry;
 
 namespace FeatureLineSpotLabels
 {
-    /// <summary>A translated style plus the drawing objects and model sizes it needs at the current scale.</summary>
+    /// <summary>A translated label style plus the drawing objects it needs.</summary>
     // EDU: "required" makes the compiler reject any "new ResolvedSpotStyle { ... }" that leaves one of
     // these out, so a half-filled object can't slip through. "init" means it can only be set there.
     internal sealed class ResolvedSpotStyle
     {
         public required SpotStyleDefinition Definition { get; init; }
         public required ObjectId TextStyleId { get; init; }
-        public required double ModelTextHeight { get; init; }
-        /// <summary>Default text position relative to the point, in model units.</summary>
-        public required Vector3d ModelOffset { get; init; }
         public required string Layer { get; init; }
         public required LinearUnit DrawingUnit { get; init; }
-        public ObjectId MLeaderStyleId { get; set; }
+        /// <summary>True when no Civil 3D label style is used (plain elevation format).</summary>
+        public required bool IsPlain { get; init; }
+
+        /// <summary>Default text position relative to the marker, in model units at the given scale.</summary>
+        public Vector3d DefaultOffset(double modelPerPaper) =>
+            new(Definition.DefaultOffsetPaper.X * modelPerPaper, Definition.DefaultOffsetPaper.Y * modelPerPaper, 0);
     }
 
     /// <summary>
@@ -30,8 +32,9 @@ namespace FeatureLineSpotLabels
         private readonly Transaction _tr;
 
         // EDU: Caching here means 200 labels with the same style read that style once, not 200 times.
-        private readonly Dictionary<string, ResolvedSpotStyle?> _styles = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ResolvedSpotStyle> _styles = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ResolvedMarker?> _markers = new(StringComparer.OrdinalIgnoreCase);
+        private ResolvedSpotStyle? _plain;
 
         /// <summary>Translation warnings and missing styles, each listed once, for the command line.</summary>
         public List<string> Messages { get; } = new();
@@ -42,11 +45,11 @@ namespace FeatureLineSpotLabels
             _tr = tr;
         }
 
-        /// <summary>Null when no style is assigned or the Civil 3D style isn't in this drawing (plain format is used).</summary>
-        public ResolvedSpotStyle? Resolve(string? civilStyleName)
+        /// <summary>The label style, or the plain format when no name is given or the style isn't in this drawing.</summary>
+        public ResolvedSpotStyle Resolve(string? civilStyleName)
         {
             if (string.IsNullOrEmpty(civilStyleName))
-                return null;
+                return Plain();
             if (!_styles.TryGetValue(civilStyleName, out ResolvedSpotStyle? resolved))
             {
                 resolved = BuildStyle(civilStyleName);
@@ -55,7 +58,7 @@ namespace FeatureLineSpotLabels
             return resolved;
         }
 
-        /// <summary>Null when no marker style is assigned or it isn't in this drawing (no marker is drawn).</summary>
+        /// <summary>Null when no marker style is given or it isn't in this drawing.</summary>
         public ResolvedMarker? ResolveMarker(string? markerStyleName)
         {
             if (string.IsNullOrEmpty(markerStyleName))
@@ -68,13 +71,13 @@ namespace FeatureLineSpotLabels
             return resolved;
         }
 
-        private ResolvedSpotStyle? BuildStyle(string civilStyleName)
+        private ResolvedSpotStyle BuildStyle(string civilStyleName)
         {
             ObjectId styleId = LabelStyleReader.FindSpotElevationStyle(_db, _tr, civilStyleName);
             if (styleId.IsNull)
             {
                 Messages.Add($"Label style \"{civilStyleName}\" isn't in this drawing; plain elevation format used.");
-                return null;
+                return Plain();
             }
 
             SpotStyleDefinition definition = LabelStyleReader.Read(_db, _tr, styleId);
@@ -84,20 +87,40 @@ namespace FeatureLineSpotLabels
             string layer = definition.Layer ?? SpotLabelSettings.LabelLayer;
             DrawingSetup.EnsureLayer(_db, _tr, layer);
 
-            var resolved = new ResolvedSpotStyle
+            return new ResolvedSpotStyle
             {
                 Definition = definition,
                 TextStyleId = FindTextStyle(definition.TextStyleName),
-                ModelTextHeight = LabelScale.ToModel(_db, definition.TextHeightPaper),
-                ModelOffset = new Vector3d(
-                    LabelScale.ToModel(_db, definition.DefaultOffsetPaper.X),
-                    LabelScale.ToModel(_db, definition.DefaultOffsetPaper.Y),
-                    0),
                 Layer = layer,
                 DrawingUnit = LabelScale.DrawingUnit(_db),
+                IsPlain = false,
             };
-            resolved.MLeaderStyleId = MLeaderStyleBuilder.Ensure(_db, _tr, resolved);
-            return resolved;
+        }
+
+        /// <summary>The format used without a label style: settings from SpotLabelSettings, current text style.</summary>
+        private ResolvedSpotStyle Plain()
+        {
+            if (_plain != null)
+                return _plain;
+
+            string template = $"{SpotLabelSettings.Prefix}<[Surface Elevation(P{SpotLabelSettings.Precision}|RN|AP)]>{SpotLabelSettings.Suffix}";
+            var definition = new SpotStyleDefinition
+            {
+                DefaultOffsetPaper = new Vector2d(SpotLabelSettings.PlainTextHeightPaper, SpotLabelSettings.PlainTextHeightPaper),
+            };
+            definition.Lines.Add(new TextLine(ContentTemplate.Parse(template), SpotLabelSettings.PlainTextHeightPaper,
+                Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByLayer, 256)));
+
+            DrawingSetup.EnsureLayer(_db, _tr, SpotLabelSettings.LabelLayer);
+            _plain = new ResolvedSpotStyle
+            {
+                Definition = definition,
+                TextStyleId = _db.Textstyle,
+                Layer = SpotLabelSettings.LabelLayer,
+                DrawingUnit = LabelScale.DrawingUnit(_db),
+                IsPlain = true,
+            };
+            return _plain;
         }
 
         private ResolvedMarker? BuildMarker(string markerStyleName)
@@ -105,7 +128,7 @@ namespace FeatureLineSpotLabels
             ObjectId styleId = MarkerStyleReader.FindMarkerStyle(_db, _tr, markerStyleName);
             if (styleId.IsNull)
             {
-                Messages.Add($"Marker style \"{markerStyleName}\" isn't in this drawing; no marker drawn.");
+                Messages.Add($"Marker style \"{markerStyleName}\" isn't in this drawing; markers keep their current look.");
                 return null;
             }
 

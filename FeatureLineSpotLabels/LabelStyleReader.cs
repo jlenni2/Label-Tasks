@@ -76,6 +76,8 @@ namespace FeatureLineSpotLabels
             if (visible.Count == 0)
             {
                 definition.Warnings.Add("No visible text component; showing elevation only.");
+                definition.Lines.Add(new TextLine(ContentTemplate.Default, SpotLabelSettings.PlainTextHeightPaper,
+                    Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByLayer, 256)));
                 return;
             }
 
@@ -88,14 +90,16 @@ namespace FeatureLineSpotLabels
                 .ThenBy(c => c.Text.XOffset.Value)
                 .ToList();
 
-            // One MText for all components, one paragraph each ("\P" is MText's line break).
-            string contents = string.Join("\\P", ordered.Select(c => c.Text.Contents.Value));
-            definition.Content = ContentTemplate.Parse(contents);
+            // One MText line per component, each keeping its own height and color.
+            foreach (LabelStyleTextComponent c in ordered)
+            {
+                ContentTemplate content = ContentTemplate.Parse(c.Text.Contents.Value);
+                definition.Lines.Add(new TextLine(content, c.Text.Height.Value * toPaper, c.Text.Color.Value));
+                foreach (string field in content.UnsupportedFields.Distinct())
+                    definition.Warnings.Add($"Field \"{field}\" isn't supported and shows as ?{field}?.");
+            }
 
-            // An MLeader has one text height and color: use the top component's.
             LabelStyleTextComponent top = ordered[0];
-            definition.TextHeightPaper = top.Text.Height.Value * toPaper;
-            definition.TextColor = top.Text.Color.Value;
 
             // VERIFY: Text.Attachment property name. Civil 3D names like "Bottom Left" or "BottomLeft"
             // both match AutoCAD's AttachmentPoint.BottomLeft once spaces are removed.
@@ -113,9 +117,7 @@ namespace FeatureLineSpotLabels
             definition.BackgroundMask = ordered.Any(c => c.Border.BackgroundMask.Value);
 
             if (ordered.Count > 1)
-                definition.Warnings.Add($"{ordered.Count} text components merged into one MText; height and color come from the top one.");
-            foreach (string field in definition.Content.UnsupportedFields.Distinct())
-                definition.Warnings.Add($"Field \"{field}\" isn't supported and shows as ?{field}?.");
+                definition.Warnings.Add($"{ordered.Count} text components stacked as lines of one MText; their offsets from each other are lost.");
         }
 
         private static void WarnAboutDroppedComponents(LabelStyle style, SpotStyleDefinition definition)
@@ -136,7 +138,7 @@ namespace FeatureLineSpotLabels
                     continue;
                 }
                 if (count > 0)
-                    definition.Warnings.Add($"{count} {type} component(s) can't be shown on an MLeader and were left out.");
+                    definition.Warnings.Add($"{count} {type} component(s) aren't supported and were left out.");
             }
         }
     }

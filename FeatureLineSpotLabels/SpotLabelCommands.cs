@@ -21,10 +21,13 @@ namespace FeatureLineSpotLabels
         // These last for the AutoCAD session and are shared by all open drawings.
         /// <summary>Civil 3D label style used by FLSPOT, or null for the plain format.</summary>
         private static string? s_currentStyleName;
-        /// <summary>Civil 3D marker style used by FLSPOT, or null for no marker (visible leader instead).</summary>
+        /// <summary>Civil 3D marker style used by FLSPOT. Required: FLSPOT asks for one if it's null.</summary>
         private static string? s_currentMarkerStyleName;
 
-        /// <summary>Pick a feature line, a spot on it, and a text location (Enter for the style's default).</summary>
+        /// <summary>
+        /// Pick a feature line, then spots on it until Enter. Each spot gets a marker and a text
+        /// placed at the label style's offset.
+        /// </summary>
         [CommandMethod("FLSPOT")]
         public void PlaceSpotLabel()
         {
@@ -32,62 +35,82 @@ namespace FeatureLineSpotLabels
             Editor ed = doc.Editor;
             Database db = doc.Database;
 
-            ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<none>"} (FLSPOTSTYLE), " +
-                            $"marker: {s_currentMarkerStyleName ?? "<none>"} (FLSPOTMARKER).");
-
-            var entityOptions = new PromptEntityOptions("\nSelect feature line: ");
-            entityOptions.SetRejectMessage("\nThat is not a feature line.");
-            entityOptions.AddAllowedClass(typeof(FeatureLine), false);
-            PromptEntityResult entityResult = ed.GetEntity(entityOptions);
-            if (entityResult.Status != PromptStatus.OK)
-                return;
-
-            PromptPointResult spotResult = ed.GetPoint("\nPick spot on feature line: ");
-            if (spotResult.Status != PromptStatus.OK)
-                return;
-
-            // EDU: Prompts return points in the current UCS; the database stores everything in WCS.
-            // Transforming by the UCS matrix converts, so the tool still works in a rotated UCS.
-            Matrix3d ucs = ed.CurrentUserCoordinateSystem;
-            Point3d spotWcs = spotResult.Value.TransformBy(ucs);
-
-            // EDU: A Transaction groups database changes. Nothing is final until Commit; if an exception
-            // escapes, "using" disposes the transaction without committing and every change is rolled back.
-            using Transaction tr = db.TransactionManager.StartTransaction();
-
-            var featureLine = (FeatureLine)tr.GetObject(entityResult.ObjectId, OpenMode.ForRead);
-            SpotSample sample = FeatureLineSampler.Sample(featureLine, spotWcs);
-
-            // The spot: on the line in plan, at the picked point's Z so the MLeader stays flat.
-            var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, spotWcs.Z);
-
-            var styles = new SpotStyleResolver(db, tr);
-            ResolvedSpotStyle? style = styles.Resolve(s_currentStyleName);
-            ResolvedMarker? marker = styles.ResolveMarker(s_currentMarkerStyleName);
-
-            var textOptions = new PromptPointOptions(style != null
-                ? "\nPick label location <style default>: "
-                : "\nPick label location: ")
+            // EDU: Any exception that leaves a command method shows AutoCAD's crash dialog. Catching it
+            // here turns it into a one-line message. Open transactions are rolled back by their "using".
+            try
             {
-                UseBasePoint = true,                            // rubber-band line from the spot
-                BasePoint = spot.TransformBy(ucs.Inverse()),    // the base point is given in UCS
-                AllowNone = style != null                       // Enter = the label style's own offset
-            };
-            PromptPointResult textResult = ed.GetPoint(textOptions);
-            Point3d textWcs;
-            if (textResult.Status == PromptStatus.OK)
-                textWcs = textResult.Value.TransformBy(ucs);
-            else if (textResult.Status == PromptStatus.None && style != null)
-                textWcs = spot + style.ModelOffset;
-            else
-                return;   // tr is disposed without Commit, so nothing is changed
+                if (s_currentMarkerStyleName == null)
+                {
+                    ed.WriteMessage("\nFLSPOT needs a marker style first.");
+                    ChooseMarkerStyle();
+                    if (s_currentMarkerStyleName == null)
+                        return;
+                }
 
-            SpotLabelFactory.Create(db, tr, spot, textWcs, sample.Values, featureLine.Handle, style, marker);
-            tr.Commit();
+                ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<plain>"} (FLSPOTSTYLE), " +
+                                $"marker: {s_currentMarkerStyleName} (FLSPOTMARKER).");
 
-            foreach (string message in styles.Messages)
-                ed.WriteMessage($"\n  {message}");
-            ed.WriteMessage($"\nLabeled elevation {SpotLabelFormatter.Format(sample.Elevation)}.");
+                var entityOptions = new PromptEntityOptions("\nSelect feature line: ");
+                entityOptions.SetRejectMessage("\nThat is not a feature line.");
+                entityOptions.AddAllowedClass(typeof(FeatureLine), false);
+                PromptEntityResult entityResult = ed.GetEntity(entityOptions);
+                if (entityResult.Status != PromptStatus.OK)
+                    return;
+
+                // EDU: Prompts return points in the current UCS; the database stores everything in WCS.
+                // Transforming by the UCS matrix converts, so the tool still works in a rotated UCS.
+                Matrix3d ucs = ed.CurrentUserCoordinateSystem;
+                var spotOptions = new PromptPointOptions("\nPick spot on feature line <done>: ") { AllowNone = true };
+                bool messagesShown = false;
+                int placed = 0;
+
+                // Keep asking until Enter/Esc. Each spot has its own transaction, so Esc keeps earlier labels.
+                while (true)
+                {
+                    PromptPointResult spotResult = ed.GetPoint(spotOptions);
+                    if (spotResult.Status != PromptStatus.OK)
+                        break;
+                    Point3d spotWcs = spotResult.Value.TransformBy(ucs);
+
+                    // EDU: A Transaction groups database changes. Nothing is final until Commit; if an exception
+                    // escapes, "using" disposes the transaction without committing and every change is rolled back.
+                    using Transaction tr = db.TransactionManager.StartTransaction();
+
+                    var featureLine = (FeatureLine)tr.GetObject(entityResult.ObjectId, OpenMode.ForRead);
+                    SpotSample sample = FeatureLineSampler.Sample(featureLine, spotWcs);
+                    // On the line in plan, at the picked point's Z so the marker and text stay flat.
+                    var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, spotWcs.Z);
+
+                    var styles = new SpotStyleResolver(db, tr);
+                    ResolvedSpotStyle style = styles.Resolve(s_currentStyleName);
+                    ResolvedMarker? marker = styles.ResolveMarker(s_currentMarkerStyleName);
+                    if (marker == null)
+                    {
+                        ed.WriteMessage($"\nMarker style \"{s_currentMarkerStyleName}\" not found in this drawing. Run FLSPOTMARKER.");
+                        return;
+                    }
+
+                    SpotLabelFactory.Create(db, tr, spot, sample.Values, featureLine.Handle, style, marker);
+                    tr.Commit();
+                    placed++;
+
+                    // The style notes are the same for every spot, so print them once.
+                    if (!messagesShown)
+                    {
+                        foreach (string message in styles.Messages)
+                            ed.WriteMessage($"\n  {message}");
+                        messagesShown = true;
+                    }
+                    ed.WriteMessage($"\nLabeled elevation {SpotLabelFormatter.Format(sample.Elevation)}.");
+                }
+
+                if (placed > 0)
+                    ed.WriteMessage($"\nPlaced {placed} spot label(s).");
+            }
+            catch (System.Exception ex)
+            {
+                ed.WriteMessage($"\nFLSPOT failed: {ex.Message}");
+            }
         }
 
         /// <summary>Lists the drawing's spot elevation label styles and sets the one FLSPOT uses.</summary>
@@ -104,7 +127,7 @@ namespace FeatureLineSpotLabels
                 tr.Commit();
             }
 
-            if (PickFromList(doc.Editor, "Spot elevation label styles", "plain elevation, current MLeader style",
+            if (PickFromList(doc.Editor, "Spot elevation label styles", "plain elevation text",
                              styles, s_currentStyleName, out string? chosen))
             {
                 s_currentStyleName = chosen;
@@ -126,8 +149,8 @@ namespace FeatureLineSpotLabels
                 tr.Commit();
             }
 
-            if (PickFromList(doc.Editor, "Marker styles", "no marker, visible leader instead",
-                             styles, s_currentMarkerStyleName, out string? chosen))
+            if (PickFromList(doc.Editor, "Marker styles", "keeps the current one: a marker is required",
+                             styles, s_currentMarkerStyleName, out string? chosen) && chosen != null)
             {
                 s_currentMarkerStyleName = chosen;
                 doc.Editor.WriteMessage($"\nFLSPOT will use marker style: {chosen ?? "<none>"}. Existing labels keep their own.");
@@ -180,21 +203,36 @@ namespace FeatureLineSpotLabels
         {
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
             Editor ed = doc.Editor;
+
+            try
+            {
+                Sync(doc);
+            }
+            catch (System.Exception ex)
+            {
+                ed.WriteMessage($"\nFLSPOTSYNC failed: {ex.Message}");
+            }
+        }
+
+        private static void Sync(Document doc)
+        {
+            Editor ed = doc.Editor;
             Database db = doc.Database;
 
             ObjectId[] ids;
             PromptSelectionResult preselected = ed.SelectImplied();
             if (preselected.Status == PromptStatus.OK)
             {
-                ids = preselected.Value.GetObjectIds();   // SyncService skips anything untagged
+                // Markers or texts; SyncService maps a text to its marker and skips anything untagged.
+                ids = preselected.Value.GetObjectIds();
             }
             else
             {
-                // EDU: A SelectionFilter works like FILTER/QSELECT: only MLeaders ("MULTILEADER" is the
-                // DXF name) carrying this app's XData match. Other MLeaders are never touched.
+                // EDU: A SelectionFilter works like FILTER/QSELECT: only block references ("INSERT" is the
+                // DXF name) carrying this app's XData match. Other blocks are never touched.
                 var filter = new SelectionFilter(new[]
                 {
-                    new TypedValue((int)DxfCode.Start, "MULTILEADER"),
+                    new TypedValue((int)DxfCode.Start, "INSERT"),
                     new TypedValue((int)DxfCode.ExtendedDataRegAppName, LabelLink.AppName)
                 });
                 PromptSelectionResult all = ed.SelectAll(filter);
@@ -214,18 +252,21 @@ namespace FeatureLineSpotLabels
             }
 
             ed.WriteMessage($"\nSynced {result.Synced} label(s), {result.Relinked} relinked to a different feature line.");
-            if (result.MarkersRemoved > 0)
-                ed.WriteMessage($"\nRemoved {result.MarkersRemoved} marker(s) with no label.");
+            if (result.TextsCreated > 0)
+                ed.WriteMessage($"\nCreated {result.TextsCreated} text(s) for markers that had none (copied alone, or text erased).");
             if (result.NotSpotLabels > 0)
                 ed.WriteMessage($"\nIgnored {result.NotSpotLabels} selected object(s) that are not feature line spot labels.");
             foreach (string message in result.StyleMessages)
                 ed.WriteMessage($"\n  {message}");
-            if (result.MultipleLeaders > 0 || result.NoFeatureLine > 0)
+            if (result.NoFeatureLine > 0)
             {
-                ed.WriteMessage($"\nSkipped {result.MultipleLeaders + result.NoFeatureLine} label(s) (handles listed):");
+                ed.WriteMessage($"\nSkipped {result.NoFeatureLine} label(s):");
                 foreach (string problem in result.Problems)
                     ed.WriteMessage($"\n  {problem}");
             }
+            if (result.OrphanTexts.Count > 0)
+                ed.WriteMessage($"\n{result.OrphanTexts.Count} label text(s) have no marker (left as is): " +
+                                string.Join(", ", result.OrphanTexts));
         }
     }
 }

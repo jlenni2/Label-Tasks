@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
-using Autodesk.AutoCAD.Runtime;
 
 namespace FeatureLineSpotLabels
 {
@@ -14,9 +13,7 @@ namespace FeatureLineSpotLabels
         public required double ModelSize { get; init; }
     }
 
-    /// <summary>
-    /// Builds marker blocks and keeps each label's marker block reference in place.
-    /// </summary>
+    /// <summary>Builds marker blocks and creates/updates marker block references.</summary>
     internal static class MarkerBuilder
     {
         /// <summary>
@@ -119,109 +116,29 @@ namespace FeatureLineSpotLabels
             }
         }
 
-        /// <summary>
-        /// Puts the label's marker at the point, creating it if the label has none of its own.
-        /// Removes it if the label shouldn't have a marker. Returns the marker's handle, or null.
-        /// </summary>
-        /// <param name="label">Must be in the database.</param>
-        public static Handle? SyncMarker(Database db, Transaction tr, MLeader label, LabelLink link,
-                                         ResolvedMarker? marker, Point3d point)
+        /// <summary>Creates a marker block reference at the spot. Its XData is written by the caller.</summary>
+        public static BlockReference Create(Database db, Transaction tr, Point3d spot, ResolvedMarker marker, string layer)
         {
-            BlockReference? existing = OpenOwnedMarker(db, tr, label, link);
-
-            if (marker == null)
-            {
-                if (existing != null)
-                {
-                    existing.UpgradeOpen();
-                    existing.Erase();
-                }
-                return null;
-            }
-
-            BlockReference reference;
-            if (existing == null)
-            {
-                // No marker of its own: a new label, a label copied without its marker, or a deleted marker.
-                var modelSpace = (BlockTableRecord)tr.GetObject(
-                    SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
-                reference = new BlockReference(point, marker.BlockId);
-                reference.SetDatabaseDefaults(db);
-                modelSpace.AppendEntity(reference);
-                tr.AddNewlyCreatedDBObject(reference, true);
-
-                DrawingSetup.EnsureRegApp(db, tr, MarkerLink.AppName);
-                MarkerLink.Write(reference, label.Handle);
-            }
-            else
-            {
-                reference = existing;
-                reference.UpgradeOpen();
-                reference.BlockTableRecord = marker.BlockId;
-                reference.Position = point;
-            }
-
-            reference.ScaleFactors = new Scale3d(marker.ModelSize);
-            reference.Rotation = 0;
-            reference.Layer = label.Layer;
-            reference.Color = marker.Definition.Color;
-            return reference.Handle;
-        }
-
-        /// <summary>The label's marker, only if the marker also points back at this label.</summary>
-        private static BlockReference? OpenOwnedMarker(Database db, Transaction tr, MLeader label, LabelLink link)
-        {
-            if (link.MarkerHandle is not Handle handle)
-                return null;
-            if (!db.TryGetObjectId(handle, out ObjectId id) || id.IsNull || id.IsErased)
-                return null;
-            if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference reference)
-                return null;
-
-            // A label copied on its own still carries the original's marker handle. The back-link
-            // check stops the copy from taking over (and moving) the original label's marker.
-            return MarkerLink.TryRead(reference, out Handle? owner) && owner.Equals(label.Handle) ? reference : null;
-        }
-
-        /// <summary>
-        /// Erases markers in model space whose label is gone or doesn't point back at them
-        /// (e.g. a marker copied on its own). Returns how many were erased.
-        /// </summary>
-        public static int RemoveOrphans(Database db, Transaction tr)
-        {
-            RXClass referenceClass = RXObject.GetClass(typeof(BlockReference));
             var modelSpace = (BlockTableRecord)tr.GetObject(
-                SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-
-            int erased = 0;
-            foreach (ObjectId id in modelSpace)
-            {
-                if (!id.ObjectClass.IsDerivedFrom(referenceClass))
-                    continue;
-                var reference = (BlockReference)tr.GetObject(id, OpenMode.ForRead);
-                if (!MarkerLink.TryRead(reference, out Handle? owner))
-                    continue;   // an ordinary block, not ours
-
-                if (!IsOwnedBy(db, tr, reference, owner))
-                {
-                    reference.UpgradeOpen();
-                    reference.Erase();
-                    erased++;
-                }
-            }
-            return erased;
+                SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            var reference = new BlockReference(spot, marker.BlockId);
+            reference.SetDatabaseDefaults(db);
+            reference.Layer = layer;
+            modelSpace.AppendEntity(reference);
+            tr.AddNewlyCreatedDBObject(reference, true);
+            Update(reference, marker);
+            return reference;
         }
 
-        private static bool IsOwnedBy(Database db, Transaction tr, BlockReference marker, Handle? owner)
+        /// <summary>
+        /// Applies the marker style: block, size, color. Never touches position, rotation or layer,
+        /// so ROTATE and layer changes made by hand survive a sync.
+        /// </summary>
+        public static void Update(BlockReference reference, ResolvedMarker marker)
         {
-            if (owner is not Handle handle)
-                return false;
-            if (!db.TryGetObjectId(handle, out ObjectId labelId) || labelId.IsNull || labelId.IsErased)
-                return false;
-            if (tr.GetObject(labelId, OpenMode.ForRead) is not MLeader label)
-                return false;
-            LabelLink? link = LabelLink.Read(label);
-            return link != null && link.MarkerHandle.Equals(marker.Handle);
+            reference.BlockTableRecord = marker.BlockId;
+            reference.ScaleFactors = new Scale3d(marker.ModelSize);
+            reference.Color = marker.Definition.Color;
         }
     }
 }

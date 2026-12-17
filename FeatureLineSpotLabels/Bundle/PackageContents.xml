@@ -6,7 +6,7 @@
                     ProductType="Application"
                     Name="FeatureLineSpotLabels"
                     AppVersion="0.1.0"
-                    Description="Spot elevation MLeaders linked to feature lines"
+                    Description="Spot elevation labels (marker + text) linked to feature lines"
                     ProductCode="{12DDFD2C-E0C0-4C17-B170-4FC948CE3C41}"
                     UpgradeCode="{EB8092C4-3060-4BD2-87A1-0D8732825776}">
   <CompanyDetails Name="Label-Tasks" />
@@ -16,7 +16,7 @@
     <ComponentEntry AppName="FeatureLineSpotLabels"
                     Version="0.1.0"
                     ModuleName="./Contents/FeatureLineSpotLabels.dll"
-                    AppDescription="FLSPOT places a label, FLSPOTSYNC re-snaps and updates labels"
+                    AppDescription="FLSPOT places labels, FLSPOTSTYLE/FLSPOTMARKER pick styles, FLSPOTSYNC re-snaps and updates labels"
                     LoadOnAutoCADStartup="True" />
   </Components>
 </ApplicationPackage>

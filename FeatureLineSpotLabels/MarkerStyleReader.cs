@@ -87,12 +87,14 @@ namespace FeatureLineSpotLabels
 
             definition.Size = style.MarkerSize;
             string sizeType = Lower(style.SizeType);
-            definition.SizeIsAbsolute = sizeType.Contains("absolute");
+            // "Absolute units" and "fixed scale" are model sizes (a 2' fixed-scale X is 2' in the drawing).
+            // Fixed scale's own X/Y factors are assumed to be 1.
+            definition.SizeIsAbsolute = sizeType.Contains("absolute") || sizeType.Contains("fixed");
             if (!definition.SizeIsAbsolute)
             {
-                // Same unit assumption as label text: plotted sizes come back in drawing units.
+                // "Drawing scale": a plotted size, which comes back in drawing units like label text heights.
                 definition.Size *= LabelScale.PaperUnitsPerDrawingUnit(db);
-                if (sizeType.Contains("fixed") || sizeType.Contains("screen"))
+                if (sizeType.Contains("screen"))
                     definition.Warnings.Add($"Marker size type \"{sizeType}\" is treated as drawing scale.");
             }
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -11,25 +12,25 @@ namespace FeatureLineSpotLabels
     {
         public int Synced;
         public int Relinked;
+        public int TextsCreated;
         public int NotSpotLabels;
-        public int MultipleLeaders;
         public int NoFeatureLine;
-        public int MarkersRemoved;
         public List<string> Problems { get; } = new();
-
+        /// <summary>Handles of label texts whose marker is gone or isn't theirs (e.g. text copied alone).</summary>
+        public List<string> OrphanTexts { get; } = new();
         /// <summary>Style translation notes, from SpotStyleResolver.</summary>
         public List<string> StyleMessages { get; } = new();
     }
 
     /// <summary>
-    /// Snaps each label's arrowhead onto its feature line, recomputes the elevation, rewrites the text,
-    /// moves the text and marker with the point, and cleans up markers whose label is gone.
+    /// For each label: snaps the marker onto its feature line, moves the text by the same amount,
+    /// and rewrites the text from its style. Never changes rotation, and keeps any offset you gave the text.
     /// </summary>
     /// <remarks>
     /// Which feature line a label belongs to:
-    ///   1. If another feature line is closer to the arrowhead than the linked one (by more than
-    ///      RelinkTolerance) and within SearchRadius, relink to it. This covers copies and labels
-    ///      dragged to a different line.
+    ///   1. If another feature line is closer to the marker than the linked one (by more than
+    ///      RelinkTolerance) and within SearchRadius, relink to it. This covers copies and markers
+    ///      moved to a different line.
     ///   2. Otherwise, if the linked feature line still exists, snap back onto it.
     ///   3. Otherwise (link missing, e.g. pasted from another drawing), link to the nearest
     ///      feature line within SearchRadius.
@@ -37,106 +38,151 @@ namespace FeatureLineSpotLabels
     /// </remarks>
     internal static class SyncService
     {
-        public static SyncResult Sync(Database db, Transaction tr, IEnumerable<ObjectId> labelIds)
+        public static SyncResult Sync(Database db, Transaction tr, IEnumerable<ObjectId> selectedIds)
         {
             var result = new SyncResult();
             List<ObjectId> featureLineIds = FindModelSpaceFeatureLines(db, tr);
             var styles = new SpotStyleResolver(db, tr);
+            double scale = LabelScale.ModelPerPaper(db);
 
-            foreach (ObjectId id in labelIds)
+            foreach (ObjectId markerId in FindMarkers(db, tr, selectedIds, result))
             {
-                // EDU: "is not MLeader leader" checks the type and, when it matches, gives a typed variable to use.
-                // Anything that isn't an MLeader is skipped instead of causing a cast exception.
-                DBObject selected = tr.GetObject(id, OpenMode.ForRead);
-                if (selected is BlockReference markerRef && MarkerLink.TryRead(markerRef, out _))
-                    continue;   // a label's marker, co-selected with it: handled through its label
-                if (selected is not MLeader leader)
-                {
-                    result.NotSpotLabels++;
-                    continue;
-                }
+                var marker = (BlockReference)tr.GetObject(markerId, OpenMode.ForRead);
+                LabelLink link = LabelLink.Read(marker)!;   // FindMarkers only returns tagged markers
+                Point3d oldSpot = marker.Position;
 
-                LabelLink? link = LabelLink.Read(leader);
-                if (link == null)
-                {
-                    result.NotSpotLabels++;   // an MLeader this tool didn't make: leave it alone
-                    continue;
-                }
-
-                // EDU: An MLeader holds "leaders" (groups, e.g. one each side of the text), and each leader
-                // holds leader lines. Count the lines across all leaders. These methods predate generics and
-                // return an untyped ArrayList; "foreach (int ...)" casts each item.
-                var lineIndexes = new List<int>();
-                foreach (int leaderIndex in leader.GetLeaderIndexes())
-                    foreach (int index in leader.GetLeaderLineIndexes(leaderIndex))
-                        lineIndexes.Add(index);
-                if (lineIndexes.Count != 1)
-                {
-                    result.MultipleLeaders++;
-                    result.Problems.Add($"{leader.Handle}: has {lineIndexes.Count} leader lines, expected 1.");
-                    continue;
-                }
-                int lineIndex = lineIndexes[0];
-                Point3d arrow = leader.GetFirstVertex(lineIndex);
-
-                // The text keeps its offset from the spot, so it follows the point when the feature line
-                // moves, and a label you nudged aside stays nudged aside.
-                Vector3d textOffset = leader.MText.Location - arrow;
-
-                FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, arrow, featureLineIds, out SpotSample sample);
+                FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, oldSpot, featureLineIds, out SpotSample sample);
                 if (featureLine == null)
                 {
                     result.NoFeatureLine++;
-                    result.Problems.Add($"{leader.Handle}: no feature line within {SpotLabelSettings.SearchRadius} units.");
+                    result.Problems.Add($"{marker.Handle}: no feature line within {SpotLabelSettings.SearchRadius} units.");
                     continue;
                 }
 
-                leader.UpgradeOpen();
+                // Keep the marker's own Z; only X and Y move onto the line.
+                var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, oldSpot.Z);
+                marker.UpgradeOpen();
+                marker.Position = spot;
+                ResolvedMarker? markerStyle = styles.ResolveMarker(link.MarkerStyleName);
+                if (markerStyle != null)
+                    MarkerBuilder.Update(marker, markerStyle);
 
-                // Keep the arrowhead's own Z so the MLeader stays flat in its plane; only X and Y move.
-                var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, arrow.Z);
-                leader.SetFirstVertex(lineIndex, spot);
-
-                // Re-applies the label style at the current annotation scale and rewrites the text.
-                ResolvedMarker? marker = styles.ResolveMarker(link.MarkerStyleName);
-                SpotLabelStyler.Apply(leader, styles.Resolve(link.StyleName), sample.Values, marker != null);
-                SpotLabelFactory.KeepTextAt(leader, spot + textOffset);
-
-                // Moves the label's marker, or creates one for a label copied without its marker.
-                Handle? markerHandle = MarkerBuilder.SyncMarker(db, tr, leader, link, marker, spot);
+                ResolvedSpotStyle style = styles.Resolve(link.StyleName);
+                MText? text = OpenOwnedText(db, tr, marker, link);
+                if (text == null)
+                {
+                    // New marker copy, or its text was erased: fresh text at the style's offset.
+                    text = SpotTextBuilder.Create(db, tr, marker, style, sample.Values, scale, spot + style.DefaultOffset(scale));
+                    result.TextsCreated++;
+                }
+                else
+                {
+                    text.UpgradeOpen();
+                    // The text keeps its offset from the marker. If the annotation scale changed since the
+                    // last sync, the offset scales with it, so the label keeps its look at the new scale.
+                    Vector3d offset = text.Location - oldSpot;
+                    if (link.LastScale > 0 && Math.Abs(scale - link.LastScale) > 1e-9)
+                        offset *= scale / link.LastScale;
+                    text.Location = spot + offset;
+                    SpotTextBuilder.Apply(text, style, sample.Values, scale);
+                }
 
                 // Nullable<T>.Equals: false when the stored handle is null or different.
                 if (!link.FeatureLineHandle.Equals(featureLine.Handle))
                     result.Relinked++;
 
-                LabelLink updated = link with { FeatureLineHandle = featureLine.Handle, MarkerHandle = markerHandle };
+                LabelLink updated = link with { FeatureLineHandle = featureLine.Handle, TextHandle = text.Handle, LastScale = scale };
                 // EDU: Records compare by value, so "!=" is true only if a property actually changed.
                 if (updated != link)
-                {
-                    DrawingSetup.EnsureRegApp(db, tr, LabelLink.AppName);
-                    updated.Write(leader);
-                }
+                    updated.Write(marker);
                 result.Synced++;
             }
 
-            // After every label has its marker, anything still unclaimed is an orphan.
-            result.MarkersRemoved = MarkerBuilder.RemoveOrphans(db, tr);
+            FindOrphanTexts(db, tr, result);
             result.StyleMessages.AddRange(styles.Messages);
             return result;
         }
 
-        private static FeatureLine? ChooseFeatureLine(Database db, Transaction tr, LabelLink link, Point3d arrow,
+        /// <summary>
+        /// The markers to sync. Selected label text counts as its marker, so selecting either works.
+        /// </summary>
+        private static HashSet<ObjectId> FindMarkers(Database db, Transaction tr, IEnumerable<ObjectId> selectedIds, SyncResult result)
+        {
+            // EDU: A HashSet ignores duplicates, so a marker selected together with its own text is synced once.
+            var markers = new HashSet<ObjectId>();
+            foreach (ObjectId id in selectedIds)
+            {
+                DBObject selected = tr.GetObject(id, OpenMode.ForRead);
+                if (selected is BlockReference reference && LabelLink.Read(reference) != null)
+                {
+                    markers.Add(id);
+                }
+                else if (selected is MText text && TextLink.TryRead(text, out Handle? owner))
+                {
+                    if (owner is Handle h && db.TryGetObjectId(h, out ObjectId markerId) && !markerId.IsErased
+                        && tr.GetObject(markerId, OpenMode.ForRead) is BlockReference m && LabelLink.Read(m) != null)
+                        markers.Add(markerId);
+                }
+                else
+                {
+                    result.NotSpotLabels++;   // something this tool didn't make: leave it alone
+                }
+            }
+            return markers;
+        }
+
+        /// <summary>The marker's text, only if the text also points back at this marker.</summary>
+        private static MText? OpenOwnedText(Database db, Transaction tr, BlockReference marker, LabelLink link)
+        {
+            if (link.TextHandle is not Handle handle)
+                return null;
+            if (!db.TryGetObjectId(handle, out ObjectId id) || id.IsNull || id.IsErased)
+                return null;
+            if (tr.GetObject(id, OpenMode.ForRead) is not MText text)
+                return null;
+
+            // A marker copied on its own still carries the original's text handle. The back-link check
+            // stops the copy from taking over (and moving) the original label's text.
+            return TextLink.TryRead(text, out Handle? owner) && owner.Equals(marker.Handle) ? text : null;
+        }
+
+        /// <summary>Lists label texts in model space that no marker claims. They're reported, never erased.</summary>
+        private static void FindOrphanTexts(Database db, Transaction tr, SyncResult result)
+        {
+            RXClass mtextClass = RXObject.GetClass(typeof(MText));
+            var modelSpace = (BlockTableRecord)tr.GetObject(
+                SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+
+            foreach (ObjectId id in modelSpace)
+            {
+                if (!id.ObjectClass.IsDerivedFrom(mtextClass))
+                    continue;
+                var text = (MText)tr.GetObject(id, OpenMode.ForRead);
+                if (!TextLink.TryRead(text, out Handle? owner))
+                    continue;   // ordinary MText
+
+                bool claimed = owner is Handle h
+                    && db.TryGetObjectId(h, out ObjectId markerId) && !markerId.IsErased
+                    && tr.GetObject(markerId, OpenMode.ForRead) is BlockReference marker
+                    && LabelLink.Read(marker) is LabelLink link
+                    && link.TextHandle.Equals(text.Handle);
+                if (!claimed)
+                    result.OrphanTexts.Add(text.Handle.ToString());
+            }
+        }
+
+        private static FeatureLine? ChooseFeatureLine(Database db, Transaction tr, LabelLink link, Point3d spot,
                                                       List<ObjectId> featureLineIds, out SpotSample sample)
         {
             FeatureLine? linked = OpenLinkedFeatureLine(db, tr, link);
-            SpotSample linkedSample = linked != null ? FeatureLineSampler.Sample(linked, arrow) : default;
+            SpotSample linkedSample = linked != null ? FeatureLineSampler.Sample(linked, spot) : default;
 
             FeatureLine? nearest = null;
             SpotSample nearestSample = default;
             foreach (ObjectId id in featureLineIds)
             {
                 var candidate = (FeatureLine)tr.GetObject(id, OpenMode.ForRead);
-                SpotSample s = FeatureLineSampler.Sample(candidate, arrow);
+                SpotSample s = FeatureLineSampler.Sample(candidate, spot);
                 if (nearest == null || s.PlanDistance < nearestSample.PlanDistance)
                 {
                     nearest = candidate;

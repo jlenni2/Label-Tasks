@@ -13,6 +13,9 @@ namespace FeatureLineSpotLabels
         public const string Prefix = "";
         public const string Suffix = "";
 
+        /// <summary>Plotted text height (inches or mm) for labels without a label style.</summary>
+        public const double PlainTextHeightPaper = 0.08;
+
         /// <summary>
         /// How far (plan distance, drawing units) Sync looks for a feature line when a label
         /// should be linked to a different one, e.g. a copy placed near another feature line.

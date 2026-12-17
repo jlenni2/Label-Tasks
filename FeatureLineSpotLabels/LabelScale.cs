@@ -6,7 +6,7 @@ namespace FeatureLineSpotLabels
 
     /// <summary>
     /// Unit and annotation-scale math. Civil 3D label sizes are plotted sizes (what you see on paper);
-    /// MLeaders need model sizes (drawing units), so every size goes through here.
+    /// objects in the drawing need model sizes (drawing units), so every size goes through here.
     /// </summary>
     internal static class LabelScale
     {
@@ -35,7 +35,7 @@ namespace FeatureLineSpotLabels
         /// </summary>
         /// <remarks>
         /// VERIFY: this assumes the API returns plotted heights in drawing units, e.g. 0.1" comes back
-        /// as 0.00833 (feet). If FLSpot MLeader styles come out 12x (or 1000x) too big, the API already
+        /// as 0.00833 (feet). If FLSpot text comes out 12x (or 1000x) too big, the API already
         /// returns paper units and this should return 1.
         /// </remarks>
         public static double PaperUnitsPerDrawingUnit(Database db) => DrawingUnit(db) switch
@@ -45,6 +45,9 @@ namespace FeatureLineSpotLabels
             LinearUnit.Meters => 1000.0,
             _ => 1.0
         };
+
+        /// <summary>Model units per paper unit at the current annotation scale, e.g. 20 at 1:20.</summary>
+        public static double ModelPerPaper(Database db) => 1.0 / db.Cannoscale.Scale;
 
         /// <summary>Paper size to model size at the current annotation scale (CANNOSCALE).</summary>
         public static double ToModel(Database db, double paperSize)
