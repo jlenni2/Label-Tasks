@@ -14,6 +14,7 @@ namespace FeatureLineSpotLabels
         public int NotSpotLabels;
         public int MultipleLeaders;
         public int NoFeatureLine;
+        public int MarkersRemoved;
         public List<string> Problems { get; } = new();
 
         /// <summary>Style translation notes, from SpotStyleResolver.</summary>
@@ -21,7 +22,8 @@ namespace FeatureLineSpotLabels
     }
 
     /// <summary>
-    /// Snaps each label's arrowhead onto its feature line, recomputes the elevation and rewrites the text.
+    /// Snaps each label's arrowhead onto its feature line, recomputes the elevation, rewrites the text,
+    /// moves the text and marker with the point, and cleans up markers whose label is gone.
     /// </summary>
     /// <remarks>
     /// Which feature line a label belongs to:
@@ -45,7 +47,10 @@ namespace FeatureLineSpotLabels
             {
                 // EDU: "is not MLeader leader" checks the type and, when it matches, gives a typed variable to use.
                 // Anything that isn't an MLeader is skipped instead of causing a cast exception.
-                if (tr.GetObject(id, OpenMode.ForRead) is not MLeader leader)
+                DBObject selected = tr.GetObject(id, OpenMode.ForRead);
+                if (selected is BlockReference markerRef && MarkerLink.TryRead(markerRef, out _))
+                    continue;   // a label's marker, co-selected with it: handled through its label
+                if (selected is not MLeader leader)
                 {
                     result.NotSpotLabels++;
                     continue;
@@ -74,6 +79,10 @@ namespace FeatureLineSpotLabels
                 int lineIndex = lineIndexes[0];
                 Point3d arrow = leader.GetFirstVertex(lineIndex);
 
+                // The text keeps its offset from the spot, so it follows the point when the feature line
+                // moves, and a label you nudged aside stays nudged aside.
+                Vector3d textOffset = leader.MText.Location - arrow;
+
                 FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, arrow, featureLineIds, out SpotSample sample);
                 if (featureLine == null)
                 {
@@ -85,20 +94,33 @@ namespace FeatureLineSpotLabels
                 leader.UpgradeOpen();
 
                 // Keep the arrowhead's own Z so the MLeader stays flat in its plane; only X and Y move.
-                leader.SetFirstVertex(lineIndex, new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, arrow.Z));
+                var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, arrow.Z);
+                leader.SetFirstVertex(lineIndex, spot);
 
                 // Re-applies the label style at the current annotation scale and rewrites the text.
-                SpotLabelStyler.Apply(leader, styles.Resolve(link.StyleName), sample.Values);
+                ResolvedMarker? marker = styles.ResolveMarker(link.MarkerStyleName);
+                SpotLabelStyler.Apply(leader, styles.Resolve(link.StyleName), sample.Values, marker != null);
+                SpotLabelFactory.KeepTextAt(leader, spot + textOffset);
+
+                // Moves the label's marker, or creates one for a label copied without its marker.
+                Handle? markerHandle = MarkerBuilder.SyncMarker(db, tr, leader, link, marker, spot);
 
                 // Nullable<T>.Equals: false when the stored handle is null or different.
                 if (!link.FeatureLineHandle.Equals(featureLine.Handle))
-                {
-                    LabelLink.Write(leader, featureLine.Handle, link.StyleName);
                     result.Relinked++;
+
+                LabelLink updated = link with { FeatureLineHandle = featureLine.Handle, MarkerHandle = markerHandle };
+                // EDU: Records compare by value, so "!=" is true only if a property actually changed.
+                if (updated != link)
+                {
+                    DrawingSetup.EnsureRegApp(db, tr, LabelLink.AppName);
+                    updated.Write(leader);
                 }
                 result.Synced++;
             }
 
+            // After every label has its marker, anything still unclaimed is an orphan.
+            result.MarkersRemoved = MarkerBuilder.RemoveOrphans(db, tr);
             result.StyleMessages.AddRange(styles.Messages);
             return result;
         }

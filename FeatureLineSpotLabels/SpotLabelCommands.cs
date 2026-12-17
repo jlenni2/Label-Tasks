@@ -18,11 +18,13 @@ namespace FeatureLineSpotLabels
     {
         // EDU: A static field belongs to the class, not to one object, so it survives between command runs.
         // AutoCAD may create a new SpotLabelCommands object per document, which would lose an instance field.
-        // It lasts for the AutoCAD session and is shared by all open drawings.
+        // These last for the AutoCAD session and are shared by all open drawings.
         /// <summary>Civil 3D label style used by FLSPOT, or null for the plain format.</summary>
         private static string? s_currentStyleName;
+        /// <summary>Civil 3D marker style used by FLSPOT, or null for no marker (visible leader instead).</summary>
+        private static string? s_currentMarkerStyleName;
 
-        /// <summary>Pick a feature line, a spot on it, and a text location.</summary>
+        /// <summary>Pick a feature line, a spot on it, and a text location (Enter for the style's default).</summary>
         [CommandMethod("FLSPOT")]
         public void PlaceSpotLabel()
         {
@@ -30,7 +32,8 @@ namespace FeatureLineSpotLabels
             Editor ed = doc.Editor;
             Database db = doc.Database;
 
-            ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<none>"} (FLSPOTSTYLE to change).");
+            ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<none>"} (FLSPOTSTYLE), " +
+                            $"marker: {s_currentMarkerStyleName ?? "<none>"} (FLSPOTMARKER).");
 
             var entityOptions = new PromptEntityOptions("\nSelect feature line: ");
             entityOptions.SetRejectMessage("\nThat is not a feature line.");
@@ -55,23 +58,31 @@ namespace FeatureLineSpotLabels
             var featureLine = (FeatureLine)tr.GetObject(entityResult.ObjectId, OpenMode.ForRead);
             SpotSample sample = FeatureLineSampler.Sample(featureLine, spotWcs);
 
-            // Arrowhead: on the line in plan, at the picked point's Z so the MLeader stays flat.
-            var arrow = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, spotWcs.Z);
-
-            var textOptions = new PromptPointOptions("\nPick label location: ")
-            {
-                UseBasePoint = true,                            // rubber-band line from the arrowhead
-                BasePoint = arrow.TransformBy(ucs.Inverse())    // the base point is given in UCS
-            };
-            PromptPointResult textResult = ed.GetPoint(textOptions);
-            if (textResult.Status != PromptStatus.OK)
-                return;   // tr is disposed without Commit, so nothing is changed
-            Point3d textWcs = textResult.Value.TransformBy(ucs);
+            // The spot: on the line in plan, at the picked point's Z so the MLeader stays flat.
+            var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, spotWcs.Z);
 
             var styles = new SpotStyleResolver(db, tr);
             ResolvedSpotStyle? style = styles.Resolve(s_currentStyleName);
+            ResolvedMarker? marker = styles.ResolveMarker(s_currentMarkerStyleName);
 
-            SpotLabelFactory.Create(db, tr, arrow, textWcs, sample.Values, featureLine.Handle, style);
+            var textOptions = new PromptPointOptions(style != null
+                ? "\nPick label location <style default>: "
+                : "\nPick label location: ")
+            {
+                UseBasePoint = true,                            // rubber-band line from the spot
+                BasePoint = spot.TransformBy(ucs.Inverse()),    // the base point is given in UCS
+                AllowNone = style != null                       // Enter = the label style's own offset
+            };
+            PromptPointResult textResult = ed.GetPoint(textOptions);
+            Point3d textWcs;
+            if (textResult.Status == PromptStatus.OK)
+                textWcs = textResult.Value.TransformBy(ucs);
+            else if (textResult.Status == PromptStatus.None && style != null)
+                textWcs = spot + style.ModelOffset;
+            else
+                return;   // tr is disposed without Commit, so nothing is changed
+
+            SpotLabelFactory.Create(db, tr, spot, textWcs, sample.Values, featureLine.Handle, style, marker);
             tr.Commit();
 
             foreach (string message in styles.Messages)
@@ -84,7 +95,6 @@ namespace FeatureLineSpotLabels
         public void ChooseSpotStyle()
         {
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
-            Editor ed = doc.Editor;
             Database db = doc.Database;
 
             List<(string Name, ObjectId Id)> styles;
@@ -94,29 +104,69 @@ namespace FeatureLineSpotLabels
                 tr.Commit();
             }
 
-            ed.WriteMessage("\nSpot elevation label styles:");
-            ed.WriteMessage("\n  0. <none> (plain elevation, current MLeader style)");
-            int currentNumber = 0;
-            for (int i = 0; i < styles.Count; i++)
+            if (PickFromList(doc.Editor, "Spot elevation label styles", "plain elevation, current MLeader style",
+                             styles, s_currentStyleName, out string? chosen))
             {
-                bool isCurrent = string.Equals(styles[i].Name, s_currentStyleName, StringComparison.OrdinalIgnoreCase);
-                if (isCurrent)
-                    currentNumber = i + 1;
-                ed.WriteMessage($"\n  {i + 1}. {styles[i].Name}{(isCurrent ? "  (current)" : "")}");
+                s_currentStyleName = chosen;
+                doc.Editor.WriteMessage($"\nFLSPOT will use label style: {chosen ?? "<none>"}. Existing labels keep their own.");
+            }
+        }
+
+        /// <summary>Lists the drawing's marker styles and sets the one FLSPOT uses.</summary>
+        [CommandMethod("FLSPOTMARKER")]
+        public void ChooseMarkerStyle()
+        {
+            Document doc = AcApp.DocumentManager.MdiActiveDocument;
+            Database db = doc.Database;
+
+            List<(string Name, ObjectId Id)> styles;
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                styles = MarkerStyleReader.ListMarkerStyles(db, tr);
+                tr.Commit();
             }
 
-            var options = new PromptIntegerOptions($"\nStyle number <{currentNumber}>: ")
+            if (PickFromList(doc.Editor, "Marker styles", "no marker, visible leader instead",
+                             styles, s_currentMarkerStyleName, out string? chosen))
             {
-                AllowNone = true,   // Enter keeps the current style
+                s_currentMarkerStyleName = chosen;
+                doc.Editor.WriteMessage($"\nFLSPOT will use marker style: {chosen ?? "<none>"}. Existing labels keep their own.");
+            }
+        }
+
+        /// <summary>
+        /// Prints a numbered list (0 = none) and asks for a number. Returns false if cancelled or Enter
+        /// was pressed (keep the current choice); chosen is null when 0 was picked.
+        /// </summary>
+        // EDU: Shared by FLSPOTSTYLE and FLSPOTMARKER. When two commands repeat the same steps, one helper
+        // method keeps them identical and means a fix only has to be made once.
+        private static bool PickFromList(Editor ed, string title, string noneMeaning,
+                                         List<(string Name, ObjectId Id)> items, string? current, out string? chosen)
+        {
+            chosen = null;
+            ed.WriteMessage($"\n{title}:");
+            ed.WriteMessage($"\n  0. <none> ({noneMeaning})");
+            int currentNumber = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                bool isCurrent = string.Equals(items[i].Name, current, StringComparison.OrdinalIgnoreCase);
+                if (isCurrent)
+                    currentNumber = i + 1;
+                ed.WriteMessage($"\n  {i + 1}. {items[i].Name}{(isCurrent ? "  (current)" : "")}");
+            }
+
+            var options = new PromptIntegerOptions($"\nNumber <{currentNumber}>: ")
+            {
+                AllowNone = true,   // Enter keeps the current choice
                 LowerLimit = 0,
-                UpperLimit = styles.Count
+                UpperLimit = items.Count
             };
             PromptIntegerResult result = ed.GetInteger(options);
             if (result.Status != PromptStatus.OK)
-                return;
+                return false;
 
-            s_currentStyleName = result.Value == 0 ? null : styles[result.Value - 1].Name;
-            ed.WriteMessage($"\nFLSPOT will use: {s_currentStyleName ?? "<none>"}. Existing labels keep their own style.");
+            chosen = result.Value == 0 ? null : items[result.Value - 1].Name;
+            return true;
         }
 
         /// <summary>
@@ -164,6 +214,8 @@ namespace FeatureLineSpotLabels
             }
 
             ed.WriteMessage($"\nSynced {result.Synced} label(s), {result.Relinked} relinked to a different feature line.");
+            if (result.MarkersRemoved > 0)
+                ed.WriteMessage($"\nRemoved {result.MarkersRemoved} marker(s) with no label.");
             if (result.NotSpotLabels > 0)
                 ed.WriteMessage($"\nIgnored {result.NotSpotLabels} selected object(s) that are not feature line spot labels.");
             foreach (string message in result.StyleMessages)

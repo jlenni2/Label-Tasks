@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 
 namespace FeatureLineSpotLabels
 {
@@ -11,17 +12,17 @@ namespace FeatureLineSpotLabels
     {
         public required SpotStyleDefinition Definition { get; init; }
         public required ObjectId TextStyleId { get; init; }
-        public required ObjectId ArrowId { get; init; }
         public required double ModelTextHeight { get; init; }
-        public required double ModelArrowSize { get; init; }
+        /// <summary>Default text position relative to the point, in model units.</summary>
+        public required Vector3d ModelOffset { get; init; }
         public required string Layer { get; init; }
         public required LinearUnit DrawingUnit { get; init; }
         public ObjectId MLeaderStyleId { get; set; }
     }
 
     /// <summary>
-    /// Turns a Civil 3D style name into a ResolvedSpotStyle, once per command.
-    /// The Civil 3D style is re-read every command, so edits to it show up on the next sync.
+    /// Turns Civil 3D label and marker style names into resolved styles, once per command.
+    /// The Civil 3D styles are re-read every command, so edits to them show up on the next sync.
     /// </summary>
     internal sealed class SpotStyleResolver
     {
@@ -29,7 +30,8 @@ namespace FeatureLineSpotLabels
         private readonly Transaction _tr;
 
         // EDU: Caching here means 200 labels with the same style read that style once, not 200 times.
-        private readonly Dictionary<string, ResolvedSpotStyle?> _cache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ResolvedSpotStyle?> _styles = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ResolvedMarker?> _markers = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Translation warnings and missing styles, each listed once, for the command line.</summary>
         public List<string> Messages { get; } = new();
@@ -45,15 +47,28 @@ namespace FeatureLineSpotLabels
         {
             if (string.IsNullOrEmpty(civilStyleName))
                 return null;
-            if (_cache.TryGetValue(civilStyleName, out ResolvedSpotStyle? cached))
-                return cached;
-
-            ResolvedSpotStyle? resolved = Build(civilStyleName);
-            _cache[civilStyleName] = resolved;
+            if (!_styles.TryGetValue(civilStyleName, out ResolvedSpotStyle? resolved))
+            {
+                resolved = BuildStyle(civilStyleName);
+                _styles[civilStyleName] = resolved;
+            }
             return resolved;
         }
 
-        private ResolvedSpotStyle? Build(string civilStyleName)
+        /// <summary>Null when no marker style is assigned or it isn't in this drawing (no marker is drawn).</summary>
+        public ResolvedMarker? ResolveMarker(string? markerStyleName)
+        {
+            if (string.IsNullOrEmpty(markerStyleName))
+                return null;
+            if (!_markers.TryGetValue(markerStyleName, out ResolvedMarker? resolved))
+            {
+                resolved = BuildMarker(markerStyleName);
+                _markers[markerStyleName] = resolved;
+            }
+            return resolved;
+        }
+
+        private ResolvedSpotStyle? BuildStyle(string civilStyleName)
         {
             ObjectId styleId = LabelStyleReader.FindSpotElevationStyle(_db, _tr, civilStyleName);
             if (styleId.IsNull)
@@ -73,14 +88,37 @@ namespace FeatureLineSpotLabels
             {
                 Definition = definition,
                 TextStyleId = FindTextStyle(definition.TextStyleName),
-                ArrowId = MLeaderStyleBuilder.ArrowBlockFor(_db, definition.ArrowHeadName, Messages),
                 ModelTextHeight = LabelScale.ToModel(_db, definition.TextHeightPaper),
-                ModelArrowSize = LabelScale.ToModel(_db, definition.ArrowSizePaper),
+                ModelOffset = new Vector3d(
+                    LabelScale.ToModel(_db, definition.DefaultOffsetPaper.X),
+                    LabelScale.ToModel(_db, definition.DefaultOffsetPaper.Y),
+                    0),
                 Layer = layer,
                 DrawingUnit = LabelScale.DrawingUnit(_db),
             };
             resolved.MLeaderStyleId = MLeaderStyleBuilder.Ensure(_db, _tr, resolved);
             return resolved;
+        }
+
+        private ResolvedMarker? BuildMarker(string markerStyleName)
+        {
+            ObjectId styleId = MarkerStyleReader.FindMarkerStyle(_db, _tr, markerStyleName);
+            if (styleId.IsNull)
+            {
+                Messages.Add($"Marker style \"{markerStyleName}\" isn't in this drawing; no marker drawn.");
+                return null;
+            }
+
+            MarkerDefinition definition = MarkerStyleReader.Read(_db, _tr, styleId);
+            foreach (string warning in definition.Warnings)
+                Messages.Add($"Marker \"{markerStyleName}\": {warning}");
+
+            return new ResolvedMarker
+            {
+                Definition = definition,
+                BlockId = MarkerBuilder.EnsureBlock(_db, _tr, definition, Messages),
+                ModelSize = definition.SizeIsAbsolute ? definition.Size : LabelScale.ToModel(_db, definition.Size),
+            };
         }
 
         private ObjectId FindTextStyle(string name)

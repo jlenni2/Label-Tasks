@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.ApplicationServices;
 using LabelStyle = Autodesk.Civil.DatabaseServices.Styles.LabelStyle;
 using LabelStyleComponentType = Autodesk.Civil.DatabaseServices.Styles.LabelStyleComponentType;
@@ -57,7 +58,6 @@ namespace FeatureLineSpotLabels
             definition.Layer = string.IsNullOrEmpty(layer) || layer == "0" ? null : layer;
 
             ReadTextComponents(tr, style, definition, toPaper);
-            ReadLeader(style, definition, toPaper);
             WarnAboutDroppedComponents(style, definition);
 
             return definition;
@@ -97,6 +97,17 @@ namespace FeatureLineSpotLabels
             definition.TextHeightPaper = top.Text.Height.Value * toPaper;
             definition.TextColor = top.Text.Color.Value;
 
+            // VERIFY: Text.Attachment property name. Civil 3D names like "Bottom Left" or "BottomLeft"
+            // both match AutoCAD's AttachmentPoint.BottomLeft once spaces are removed.
+            string attachment = (Convert.ToString(top.Text.Attachment.Value) ?? "").Replace(" ", "");
+            if (Enum.TryParse(attachment, true, out AttachmentPoint parsed))
+                definition.TextAttachment = parsed;
+            else
+                definition.Warnings.Add($"Text attachment \"{attachment}\" not recognized; using bottom left.");
+
+            // Offsets are relative to the component's anchor. For spot labels that's normally the point itself.
+            definition.DefaultOffsetPaper = new Vector2d(top.Text.XOffset.Value * toPaper, top.Text.YOffset.Value * toPaper);
+
             // VERIFY: Border.Visible and Border.BackgroundMask property names.
             definition.ShowBorder = ordered.Any(c => c.Border.Visible.Value);
             definition.BackgroundMask = ordered.Any(c => c.Border.BackgroundMask.Value);
@@ -105,21 +116,6 @@ namespace FeatureLineSpotLabels
                 definition.Warnings.Add($"{ordered.Count} text components merged into one MText; height and color come from the top one.");
             foreach (string field in definition.Content.UnsupportedFields.Distinct())
                 definition.Warnings.Add($"Field \"{field}\" isn't supported and shows as ?{field}?.");
-        }
-
-        private static void ReadLeader(LabelStyle style, SpotStyleDefinition definition, double toPaper)
-        {
-            // The style editor shows leader settings on the Dragged State tab, but the API keeps them in
-            // their own group, Properties.Leader (DraggedStateComponents has no leader members).
-            var leader = style.Properties.Leader;
-            definition.LeaderColor = leader.Color.Value;
-
-            // EDU: Convert.ToString works whether the API returns a string or an enum, so these lines
-            // compile either way. "?? ''" supplies an empty string if it returns null.
-            definition.ArrowHeadName = Convert.ToString(leader.ArrowheadStyle.Value) ?? "";
-            definition.ArrowSizePaper = leader.ArrowheadSize.Value * toPaper;
-            // Shape is Civil 3D's straight/spline leader setting.
-            definition.SplineLeader = (Convert.ToString(leader.Shape.Value) ?? "").Contains("Spline");
         }
 
         private static void WarnAboutDroppedComponents(LabelStyle style, SpotStyleDefinition definition)
