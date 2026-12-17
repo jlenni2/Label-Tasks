@@ -60,8 +60,10 @@ namespace FeatureLineSpotLabels
             string markerType = Lower(style.MarkerType);
             if (markerType.Contains("block") || markerType.Contains("symbol"))
             {
-                definition.Shape = MarkerShape.Block;
-                definition.BlockName = style.MarkerBlockName;
+                // TODO: read the block name. MarkerStyle has no "MarkerBlockName"; the real property name
+                // is still to be looked up. Until then block markers are drawn as an X.
+                definition.Shape = MarkerShape.X;
+                definition.Warnings.Add("Block-based markers aren't read yet; drawing an X instead.");
             }
             else if (markerType.Contains("point"))
             {
