@@ -111,15 +111,17 @@ namespace FeatureLineSpotLabels
         {
             // The style editor shows leader settings on the Dragged State tab, but the API keeps them in
             // their own group, Properties.Leader (DraggedStateComponents has no leader members).
-            // VERIFY: member names ArrowHeadStyle, ArrowHeadSize, Color, Type.
             var leader = style.Properties.Leader;
-
-            // EDU: Convert.ToString works whether the API returns a string or an enum, so this line
-            // compiles either way. "?? ''" supplies an empty string if it returns null.
-            definition.ArrowHeadName = Convert.ToString(leader.ArrowHeadStyle.Value) ?? "";
-            definition.ArrowSizePaper = leader.ArrowHeadSize.Value * toPaper;
             definition.LeaderColor = leader.Color.Value;
-            definition.SplineLeader = (Convert.ToString(leader.Type.Value) ?? "").Contains("Spline");
+
+            // TODO: arrowhead style, arrowhead size and leader type. BaseLeader doesn't have the names
+            // ArrowHeadStyle / ArrowHeadSize / Type; the real names are still to be looked up (F12 on "Leader").
+            // Until then: closed filled arrow, sized like the text, straight leader.
+            // When adding them back, use Convert.ToString(x.Value) for the arrowhead and type, which compiles
+            // whether the API returns a string or an enum, and multiply the size by toPaper.
+            definition.ArrowHeadName = "";
+            definition.ArrowSizePaper = definition.TextHeightPaper;
+            definition.SplineLeader = false;
         }
 
         private static void WarnAboutDroppedComponents(LabelStyle style, SpotStyleDefinition definition)
