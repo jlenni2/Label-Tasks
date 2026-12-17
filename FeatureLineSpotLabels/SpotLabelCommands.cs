@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -14,6 +16,12 @@ namespace FeatureLineSpotLabels
 {
     public class SpotLabelCommands
     {
+        // EDU: A static field belongs to the class, not to one object, so it survives between command runs.
+        // AutoCAD may create a new SpotLabelCommands object per document, which would lose an instance field.
+        // It lasts for the AutoCAD session and is shared by all open drawings.
+        /// <summary>Civil 3D label style used by FLSPOT, or null for the plain format.</summary>
+        private static string? s_currentStyleName;
+
         /// <summary>Pick a feature line, a spot on it, and a text location.</summary>
         [CommandMethod("FLSPOT")]
         public void PlaceSpotLabel()
@@ -21,6 +29,8 @@ namespace FeatureLineSpotLabels
             Document doc = AcApp.DocumentManager.MdiActiveDocument;
             Editor ed = doc.Editor;
             Database db = doc.Database;
+
+            ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<none>"} (FLSPOTSTYLE to change).");
 
             var entityOptions = new PromptEntityOptions("\nSelect feature line: ");
             entityOptions.SetRejectMessage("\nThat is not a feature line.");
@@ -58,10 +68,55 @@ namespace FeatureLineSpotLabels
                 return;   // tr is disposed without Commit, so nothing is changed
             Point3d textWcs = textResult.Value.TransformBy(ucs);
 
-            SpotLabelFactory.Create(db, tr, arrow, textWcs, sample.Elevation, featureLine.Handle);
+            var styles = new SpotStyleResolver(db, tr);
+            ResolvedSpotStyle? style = styles.Resolve(s_currentStyleName);
+
+            SpotLabelFactory.Create(db, tr, arrow, textWcs, sample.Values, featureLine.Handle, style);
             tr.Commit();
 
-            ed.WriteMessage($"\nLabeled {SpotLabelFormatter.Format(sample.Elevation)}.");
+            foreach (string message in styles.Messages)
+                ed.WriteMessage($"\n  {message}");
+            ed.WriteMessage($"\nLabeled elevation {SpotLabelFormatter.Format(sample.Elevation)}.");
+        }
+
+        /// <summary>Lists the drawing's spot elevation label styles and sets the one FLSPOT uses.</summary>
+        [CommandMethod("FLSPOTSTYLE")]
+        public void ChooseSpotStyle()
+        {
+            Document doc = AcApp.DocumentManager.MdiActiveDocument;
+            Editor ed = doc.Editor;
+            Database db = doc.Database;
+
+            List<(string Name, ObjectId Id)> styles;
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                styles = LabelStyleReader.ListSpotElevationStyles(db, tr);
+                tr.Commit();
+            }
+
+            ed.WriteMessage("\nSpot elevation label styles:");
+            ed.WriteMessage("\n  0. <none> (plain elevation, current MLeader style)");
+            int currentNumber = 0;
+            for (int i = 0; i < styles.Count; i++)
+            {
+                bool isCurrent = string.Equals(styles[i].Name, s_currentStyleName, StringComparison.OrdinalIgnoreCase);
+                if (isCurrent)
+                    currentNumber = i + 1;
+                ed.WriteMessage($"\n  {i + 1}. {styles[i].Name}{(isCurrent ? "  (current)" : "")}");
+            }
+
+            var options = new PromptIntegerOptions($"\nStyle number <{currentNumber}>: ")
+            {
+                AllowNone = true,   // Enter keeps the current style
+                LowerLimit = 0,
+                UpperLimit = styles.Count
+            };
+            PromptIntegerResult result = ed.GetInteger(options);
+            if (result.Status != PromptStatus.OK)
+                return;
+
+            s_currentStyleName = result.Value == 0 ? null : styles[result.Value - 1].Name;
+            ed.WriteMessage($"\nFLSPOT will use: {s_currentStyleName ?? "<none>"}. Existing labels keep their own style.");
         }
 
         /// <summary>
@@ -111,6 +166,8 @@ namespace FeatureLineSpotLabels
             ed.WriteMessage($"\nSynced {result.Synced} label(s), {result.Relinked} relinked to a different feature line.");
             if (result.NotSpotLabels > 0)
                 ed.WriteMessage($"\nIgnored {result.NotSpotLabels} selected object(s) that are not feature line spot labels.");
+            foreach (string message in result.StyleMessages)
+                ed.WriteMessage($"\n  {message}");
             if (result.MultipleLeaders > 0 || result.NoFeatureLine > 0)
             {
                 ed.WriteMessage($"\nSkipped {result.MultipleLeaders + result.NoFeatureLine} label(s) (handles listed):");

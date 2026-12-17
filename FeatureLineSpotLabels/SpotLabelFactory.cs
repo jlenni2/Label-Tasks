@@ -8,12 +8,13 @@ namespace FeatureLineSpotLabels
     {
         /// <param name="arrowPoint">Arrowhead location, already on the feature line in plan (WCS).</param>
         /// <param name="textLocation">Where the text goes (WCS).</param>
-        /// <param name="elevation">Elevation to show.</param>
+        /// <param name="values">Elevation, northing and easting at the spot.</param>
         /// <param name="featureLineHandle">Feature line the label is linked to.</param>
+        /// <param name="style">Translated label style, or null for the plain format and current MLeader style.</param>
         public static ObjectId Create(Database db, Transaction tr, Point3d arrowPoint, Point3d textLocation,
-                                      double elevation, Handle featureLineHandle)
+                                      SpotValues values, Handle featureLineHandle, ResolvedSpotStyle? style)
         {
-            EnsureLayer(db, tr, SpotLabelSettings.LabelLayer);
+            DrawingSetup.EnsureLayer(db, tr, SpotLabelSettings.LabelLayer);
             LabelLink.EnsureRegApp(db, tr);
 
             var modelSpace = (BlockTableRecord)tr.GetObject(
@@ -21,7 +22,7 @@ namespace FeatureLineSpotLabels
 
             var leader = new MLeader();
             // EDU: SetDatabaseDefaults applies the drawing's current settings, including the current
-            // MLeader style (CMLEADERSTYLE). Phase 1 just uses whatever style is current.
+            // MLeader style (CMLEADERSTYLE). With a label style chosen, SpotLabelStyler overrides it below.
             leader.SetDatabaseDefaults(db);
             leader.Layer = SpotLabelSettings.LabelLayer;
             leader.ContentType = ContentType.MTextContent;
@@ -31,7 +32,6 @@ namespace FeatureLineSpotLabels
             // Take the text style and height from the MLeader style instead of the TEXTSIZE default.
             text.TextStyleId = leader.TextStyleId;
             text.TextHeight = leader.TextHeight;
-            text.Contents = SpotLabelFormatter.Format(elevation);
             text.Location = textLocation;
             leader.MText = text;
 
@@ -43,21 +43,12 @@ namespace FeatureLineSpotLabels
             tr.AddNewlyCreatedDBObject(leader, true);
 
             // XData is written after the MLeader is in the database, so its app name can be checked there.
-            LabelLink.Write(leader, featureLineHandle);
+            LabelLink.Write(leader, featureLineHandle, style?.Definition.CivilStyleName);
+
+            // Same code path as Sync, so a new label and a synced label always look identical.
+            SpotLabelStyler.Apply(leader, style, values);
 
             return leader.ObjectId;
-        }
-
-        private static void EnsureLayer(Database db, Transaction tr, string name)
-        {
-            var layers = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-            if (layers.Has(name))
-                return;
-
-            layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name };
-            layers.Add(layer);
-            tr.AddNewlyCreatedDBObject(layer, true);
         }
     }
 }

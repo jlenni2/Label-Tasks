@@ -16,6 +16,9 @@ namespace FeatureLineSpotLabels
         public int MultipleLeaders;
         public int NoFeatureLine;
         public List<string> Problems { get; } = new();
+
+        /// <summary>Style translation notes, from SpotStyleResolver.</summary>
+        public List<string> StyleMessages { get; } = new();
     }
 
     /// <summary>
@@ -37,6 +40,7 @@ namespace FeatureLineSpotLabels
         {
             var result = new SyncResult();
             List<ObjectId> featureLineIds = FindModelSpaceFeatureLines(db, tr);
+            var styles = new SpotStyleResolver(db, tr);
 
             foreach (ObjectId id in labelIds)
             {
@@ -79,21 +83,19 @@ namespace FeatureLineSpotLabels
                 // Keep the arrowhead's own Z so the MLeader stays flat in its plane; only X and Y move.
                 leader.SetFirstVertex(lineIndex, new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, arrow.Z));
 
-                // EDU: The MText property hands back a copy, not the text inside the MLeader.
-                // Editing the copy changes nothing until it's assigned back.
-                MText text = leader.MText;
-                text.Contents = SpotLabelFormatter.Format(sample.Elevation);
-                leader.MText = text;
+                // Re-applies the label style at the current annotation scale and rewrites the text.
+                SpotLabelStyler.Apply(leader, styles.Resolve(link.StyleName), sample.Values);
 
                 // Nullable<T>.Equals: false when the stored handle is null or different.
                 if (!link.FeatureLineHandle.Equals(featureLine.Handle))
                 {
-                    LabelLink.Write(leader, featureLine.Handle);
+                    LabelLink.Write(leader, featureLine.Handle, link.StyleName);
                     result.Relinked++;
                 }
                 result.Synced++;
             }
 
+            result.StyleMessages.AddRange(styles.Messages);
             return result;
         }
 

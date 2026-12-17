@@ -14,6 +14,9 @@ namespace FeatureLineSpotLabels
     {
         /// <summary>The feature line's elevation at the sampled point.</summary>
         public double Elevation => PointOnLine.Z;
+
+        /// <summary>Everything a label template can show, taken from the point on the line (WCS).</summary>
+        public SpotValues Values => new(PointOnLine.Z, PointOnLine.Y, PointOnLine.X);
     }
 
     /// <summary>Pure geometry: finds where a point lands on a feature line. Never modifies the drawing.</summary>

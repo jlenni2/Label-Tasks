@@ -8,10 +8,12 @@ namespace FeatureLineSpotLabels
     /// and records which feature line it belongs to.
     /// </summary>
     /// <remarks>
-    /// XData layout (schema version 1):
+    /// XData layout (schema version 2):
     ///   1001  "FLSPOTLABEL"   registered application name (the tag)
-    ///   1070  1               schema version, so later versions can read older labels
+    ///   1070  2               schema version, so later versions can read older labels
     ///   1005  handle          the linked feature line
+    ///   1000  style name      Civil 3D spot elevation label style ("" = plain format). Added in version 2;
+    ///                         version 1 labels read as having no style.
     /// </remarks>
     internal sealed class LabelLink
     {
@@ -19,14 +21,18 @@ namespace FeatureLineSpotLabels
         // It belongs to the entity, so COPY, COPYCLIP/PASTECLIP, MIRROR and ARRAY copy it automatically.
         // That's what makes copied labels stay recognized as feature line labels.
         public const string AppName = "FLSPOTLABEL";
-        private const short SchemaVersion = 1;
+        private const short SchemaVersion = 2;
 
         /// <summary>Linked feature line, or null if the link is missing or unreadable.</summary>
         public Handle? FeatureLineHandle { get; }
 
-        private LabelLink(Handle? featureLineHandle)
+        /// <summary>Civil 3D label style name, or null for the plain format.</summary>
+        public string? StyleName { get; }
+
+        private LabelLink(Handle? featureLineHandle, string? styleName)
         {
             FeatureLineHandle = featureLineHandle;
+            StyleName = styleName;
         }
 
         /// <summary>Registers the app name. XData can't be written until its app name is in the RegApp table.</summary>
@@ -45,7 +51,7 @@ namespace FeatureLineSpotLabels
         }
 
         /// <summary>Tags the entity and links it to a feature line. Entity must be open for write and in the database.</summary>
-        public static void Write(Entity entity, Handle featureLineHandle)
+        public static void Write(Entity entity, Handle featureLineHandle, string? styleName)
         {
             // EDU: A 1005 (handle) code is a reference AutoCAD knows about: when objects are copied
             // between drawings, AutoCAD translates it instead of leaving a stale number behind.
@@ -55,7 +61,8 @@ namespace FeatureLineSpotLabels
             using var buffer = new ResultBuffer(
                 new TypedValue((int)DxfCode.ExtendedDataRegAppName, AppName),
                 new TypedValue((int)DxfCode.ExtendedDataInteger16, SchemaVersion),
-                new TypedValue((int)DxfCode.ExtendedDataHandle, featureLineHandle.ToString()));
+                new TypedValue((int)DxfCode.ExtendedDataHandle, featureLineHandle.ToString()),
+                new TypedValue((int)DxfCode.ExtendedDataAsciiString, styleName ?? ""));
             entity.XData = buffer;
         }
 
@@ -67,12 +74,15 @@ namespace FeatureLineSpotLabels
                 return null;   // not tagged: some other MLeader, which Sync must leave alone
 
             Handle? handle = null;
+            string? styleName = null;
             foreach (TypedValue value in buffer)
             {
                 if (value.TypeCode == (short)DxfCode.ExtendedDataHandle)
                     handle = ParseHandle(value.Value);
+                else if (value.TypeCode == (short)DxfCode.ExtendedDataAsciiString && value.Value is string name && name.Length > 0)
+                    styleName = name;
             }
-            return new LabelLink(handle);
+            return new LabelLink(handle, styleName);
         }
 
         private static Handle? ParseHandle(object? raw)
