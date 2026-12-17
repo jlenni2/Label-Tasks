@@ -127,7 +127,18 @@ namespace FeatureLineSpotLabels
             var dropped = new[] { LabelStyleComponentType.Line, LabelStyleComponentType.Block, LabelStyleComponentType.Tick };
             foreach (LabelStyleComponentType type in dropped)
             {
-                int count = style.GetComponents(type).Count;
+                int count;
+                try
+                {
+                    count = style.GetComponents(type).Count;
+                }
+                catch (ArgumentException)
+                {
+                    // EDU: Civil 3D throws ArgumentException ("The type of component is not supported") when a
+                    // label style type can't have that component at all, e.g. Tick on a spot elevation style.
+                    // Catch only this exception type, so any other error still surfaces instead of being hidden.
+                    continue;
+                }
                 if (count > 0)
                     definition.Warnings.Add($"{count} {type} component(s) can't be shown on an MLeader and were left out.");
             }
