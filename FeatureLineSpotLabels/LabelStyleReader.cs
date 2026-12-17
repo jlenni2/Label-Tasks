@@ -114,14 +114,12 @@ namespace FeatureLineSpotLabels
             var leader = style.Properties.Leader;
             definition.LeaderColor = leader.Color.Value;
 
-            // TODO: arrowhead style, arrowhead size and leader type. BaseLeader doesn't have the names
-            // ArrowHeadStyle / ArrowHeadSize / Type; the real names are still to be looked up (F12 on "Leader").
-            // Until then: closed filled arrow, sized like the text, straight leader.
-            // When adding them back, use Convert.ToString(x.Value) for the arrowhead and type, which compiles
-            // whether the API returns a string or an enum, and multiply the size by toPaper.
-            definition.ArrowHeadName = "";
-            definition.ArrowSizePaper = definition.TextHeightPaper;
-            definition.SplineLeader = false;
+            // EDU: Convert.ToString works whether the API returns a string or an enum, so these lines
+            // compile either way. "?? ''" supplies an empty string if it returns null.
+            definition.ArrowHeadName = Convert.ToString(leader.ArrowheadStyle.Value) ?? "";
+            definition.ArrowSizePaper = leader.ArrowheadSize.Value * toPaper;
+            // Shape is Civil 3D's straight/spline leader setting.
+            definition.SplineLeader = (Convert.ToString(leader.Shape.Value) ?? "").Contains("Spline");
         }
 
         private static void WarnAboutDroppedComponents(LabelStyle style, SpotStyleDefinition definition)

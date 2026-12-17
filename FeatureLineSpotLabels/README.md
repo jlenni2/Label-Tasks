@@ -51,8 +51,6 @@ the scale that was current at the last sync, the same way they'd look at that sc
 What carries over: text contents (elevation, northing, easting fields with their precision, rounding,
 unit and decimal character), text style, height, color, border, background mask, layer, arrowhead type and
 size, leader color, straight/spline leader.
-**Not yet:** arrowhead type, arrowhead size and straight/spline leader aren't read yet (API property names
-still to be confirmed). Labels currently get a closed filled arrow sized like the text and a straight leader.
 
 What doesn't (each is reported at the command line):
 - Line, block and tick components.
