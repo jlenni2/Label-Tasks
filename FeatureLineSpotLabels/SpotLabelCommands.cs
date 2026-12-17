@@ -16,17 +16,9 @@ namespace FeatureLineSpotLabels
 {
     public class SpotLabelCommands
     {
-        // EDU: A static field belongs to the class, not to one object, so it survives between command runs.
-        // AutoCAD may create a new SpotLabelCommands object per document, which would lose an instance field.
-        // These last for the AutoCAD session and are shared by all open drawings.
-        /// <summary>Civil 3D label style used by FLSPOT, or null for the plain format.</summary>
-        private static string? s_currentStyleName;
-        /// <summary>Civil 3D marker style used by FLSPOT. Required: FLSPOT asks for one if it's null.</summary>
-        private static string? s_currentMarkerStyleName;
-
         /// <summary>
         /// Pick a feature line, then spots on it until Enter. Each spot gets a marker and a text
-        /// placed at the label style's offset.
+        /// placed at the label style's offset. The Palette option opens the palette instead.
         /// </summary>
         [CommandMethod("FLSPOT")]
         public void PlaceSpotLabel()
@@ -39,23 +31,31 @@ namespace FeatureLineSpotLabels
             // here turns it into a one-line message. Open transactions are rolled back by their "using".
             try
             {
-                if (s_currentMarkerStyleName == null)
+                ed.WriteMessage($"\nLabel style: {CurrentStyles.LabelStyle ?? "<plain>"}, " +
+                                $"marker: {CurrentStyles.MarkerStyle ?? "<none>"}.");
+
+                // EDU: "[Palette]" in the prompt plus Keywords.Add makes a clickable option; typing P picks it.
+                // The result's Status is then Keyword instead of OK.
+                var entityOptions = new PromptEntityOptions("\nSelect feature line or [Palette]: ");
+                entityOptions.SetRejectMessage("\nThat is not a feature line.");
+                entityOptions.AddAllowedClass(typeof(FeatureLine), false);
+                entityOptions.Keywords.Add("Palette");
+                PromptEntityResult entityResult = ed.GetEntity(entityOptions);
+                if (entityResult.Status == PromptStatus.Keyword)
+                {
+                    SpotPalette.Show();
+                    return;
+                }
+                if (entityResult.Status != PromptStatus.OK)
+                    return;
+
+                if (CurrentStyles.MarkerStyle == null)
                 {
                     ed.WriteMessage("\nFLSPOT needs a marker style first.");
                     ChooseMarkerStyle();
-                    if (s_currentMarkerStyleName == null)
+                    if (CurrentStyles.MarkerStyle == null)
                         return;
                 }
-
-                ed.WriteMessage($"\nLabel style: {s_currentStyleName ?? "<plain>"} (FLSPOTSTYLE), " +
-                                $"marker: {s_currentMarkerStyleName} (FLSPOTMARKER).");
-
-                var entityOptions = new PromptEntityOptions("\nSelect feature line: ");
-                entityOptions.SetRejectMessage("\nThat is not a feature line.");
-                entityOptions.AddAllowedClass(typeof(FeatureLine), false);
-                PromptEntityResult entityResult = ed.GetEntity(entityOptions);
-                if (entityResult.Status != PromptStatus.OK)
-                    return;
 
                 // EDU: Prompts return points in the current UCS; the database stores everything in WCS.
                 // Transforming by the UCS matrix converts, so the tool still works in a rotated UCS.
@@ -82,11 +82,11 @@ namespace FeatureLineSpotLabels
                     var spot = new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, spotWcs.Z);
 
                     var styles = new SpotStyleResolver(db, tr);
-                    ResolvedSpotStyle style = styles.Resolve(s_currentStyleName);
-                    ResolvedMarker? marker = styles.ResolveMarker(s_currentMarkerStyleName);
+                    ResolvedSpotStyle style = styles.Resolve(CurrentStyles.LabelStyle);
+                    ResolvedMarker? marker = styles.ResolveMarker(CurrentStyles.MarkerStyle);
                     if (marker == null)
                     {
-                        ed.WriteMessage($"\nMarker style \"{s_currentMarkerStyleName}\" not found in this drawing. Run FLSPOTMARKER.");
+                        ed.WriteMessage($"\nMarker style \"{CurrentStyles.MarkerStyle}\" not found in this drawing. Pick another in the palette or with FLSPOTMARKER.");
                         return;
                     }
 
@@ -128,9 +128,9 @@ namespace FeatureLineSpotLabels
             }
 
             if (PickFromList(doc.Editor, "Spot elevation label styles", "plain elevation text",
-                             styles, s_currentStyleName, out string? chosen))
+                             styles, CurrentStyles.LabelStyle, out string? chosen))
             {
-                s_currentStyleName = chosen;
+                CurrentStyles.LabelStyle = chosen;
                 doc.Editor.WriteMessage($"\nFLSPOT will use label style: {chosen ?? "<none>"}. Existing labels keep their own.");
             }
         }
@@ -150,9 +150,9 @@ namespace FeatureLineSpotLabels
             }
 
             if (PickFromList(doc.Editor, "Marker styles", "keeps the current one: a marker is required",
-                             styles, s_currentMarkerStyleName, out string? chosen) && chosen != null)
+                             styles, CurrentStyles.MarkerStyle, out string? chosen) && chosen != null)
             {
-                s_currentMarkerStyleName = chosen;
+                CurrentStyles.MarkerStyle = chosen;
                 doc.Editor.WriteMessage($"\nFLSPOT will use marker style: {chosen ?? "<none>"}. Existing labels keep their own.");
             }
         }
@@ -250,7 +250,12 @@ namespace FeatureLineSpotLabels
                 result = SyncService.Sync(db, tr, ids);
                 tr.Commit();
             }
+            Report(ed, result);
+        }
 
+        /// <summary>Prints a sync's summary at the command line. Shared with the palette's Sync.</summary>
+        internal static void Report(Editor ed, SyncResult result)
+        {
             ed.WriteMessage($"\nSynced {result.Synced} label(s), {result.Relinked} relinked to a different feature line.");
             if (result.TextsCreated > 0)
                 ed.WriteMessage($"\nCreated {result.TextsCreated} text(s) for markers that had none (copied alone, or text erased).");

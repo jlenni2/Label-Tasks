@@ -2,7 +2,7 @@
 
 Spot elevation labels for Civil 3D feature lines. Civil 3D 2025 (.NET 10 update line).
 
-**Status: phase 4.** A label is two independent objects linked only by XData:
+**Status: phase 5 (palette).** A label is two independent objects linked only by XData:
 - a **marker**: a block reference whose insertion point is the spot on the feature line, drawn from a
   Civil 3D marker style;
 - a **text**: a plain MText, styled from a Civil 3D surface spot elevation label style (or the plain
@@ -15,11 +15,26 @@ Both are ordinary AutoCAD objects: select, move, rotate and edit either one in t
 |---|---|
 | `FLSPOTSTYLE` | Lists the drawing's spot elevation label styles; pick the one `FLSPOT` uses (0 = plain text). Remembered for the AutoCAD session. |
 | `FLSPOTMARKER` | Lists the drawing's marker styles; pick the one `FLSPOT` uses. A marker style is required; `FLSPOT` asks for one if none is set. |
-| `FLSPOT` | Select a feature line, then pick spots on it until Enter. Each spot gets a marker, and a text at the label style's offset. |
+| `FLSPOT` | Select a feature line, then pick spots on it until Enter. Each spot gets a marker, and a text at the label style's offset. Type `P` (Palette) at the first prompt to open the palette instead. |
 | `FLSPOTSYNC` | Snaps each marker back onto its feature line, recomputes the values, rewrites the text from its style. Uses the markers or texts selected before the command; with nothing selected, syncs every label in the drawing. |
 
 Labels are not dynamic. After editing feature lines, moving labels, editing a style or changing the
 annotation scale, run `FLSPOTSYNC`.
+
+## The palette (FLSPOT, then P)
+For everything except placing labels. It shows one drawing at a time, the active one.
+- **New labels:** label style and marker style that `FLSPOT` uses. Same setting as `FLSPOTSTYLE`/`FLSPOTMARKER`.
+- **Select labels in drawing:** pick markers or texts; a marker and its own text count as one label.
+- **Add labels by style:** lists the label and marker styles existing labels use, with counts; picking one adds all those labels.
+- **List:** elevation, label style, marker style, handle. Remove (Ctrl/Shift+click for several) and Clear.
+- **Change label to / Change marker to:** `<keep>` leaves that style alone.
+- **Sync:** applies the "change to" styles to the listed labels, then syncs every label in the drawing, as one undo step.
+
+The list clears after Sync, when the palette closes, and when you switch drawings. It isn't live: a row
+shows the label as it was when added. A listed label erased in the meantime is skipped at Sync and counted.
+
+The buttons run `FLSPOTPALADD` and `FLSPOTPALSYNC` at the command line (that's how a palette gets proper
+selection prompts and undo). Typed by hand they only work while the palette is open on that drawing.
 
 ## What Sync changes, and what it doesn't
 - **Marker:** position (snapped onto the line in plan, its own Z kept), block, scale and color from the marker style.
@@ -39,6 +54,8 @@ annotation scale, run `FLSPOTSYNC`.
 ## How the files fit together
 ```
 SpotLabelCommands   the four commands: prompts, transactions, command-line summary
+CurrentStyles       the label/marker style for new labels, shared by the commands and the palette
+LabelQuery          finds labels: marker for a selected object, all markers, one palette row
  ├─ FeatureLineSampler   geometry only: closest point on a feature line, its elevation/northing/easting
  ├─ SpotLabelFactory     creates a new label: marker + text + both XData links
  └─ SyncService          for each marker: choose feature line, snap, restyle, move the text with it
@@ -61,6 +78,12 @@ SpotLabelFormatter  plain number format
 SpotLabelSettings   constants: layer, precision, plain text height, search radius
 DrawingSetup        creates the layer and XData app names if missing
 PluginEntry         runs once when the DLL loads
+
+Palette/
+ SpotPalette              the dockable window (PaletteSet); follows the active drawing
+ SpotPaletteControl.xaml  the layout (WPF)
+ SpotPaletteControl.xaml.cs  dropdowns, list, buttons; only reads the drawing
+ PaletteCommands          FLSPOTPALADD / FLSPOTPALSYNC, the commands the buttons send
 ```
 
 ## Style translation
@@ -118,3 +141,14 @@ A copy still carries its original's link, so Sync can't trust the link alone:
 - [ ] Copy a marker alone, sync: it gets a new text. Erase a text, sync: recreated.
 - [ ] Copy a text alone, sync: reported as having no marker, not deleted.
 - [ ] Selecting a text and running FLSPOTSYNC syncs its marker.
+
+## Verify (phase 5, palette)
+- [ ] It builds. Most likely trouble spots: `PaletteSet` members in `SpotPalette` (`StateEventIndex.Hide`,
+      `PaletteSetStyles`, `DockSides`, `AddVisual`) and the XAML.
+- [ ] FLSPOT, P: palette opens, dropdowns list the drawing's styles, current ones selected.
+- [ ] Change the current style in the palette, run FLSPOT: it uses it. FLSPOTSTYLE changes the palette's dropdown.
+- [ ] Select labels: picking a marker and its text adds one row. Picking again doesn't duplicate.
+- [ ] Add by style adds every label with that style; counts are right.
+- [ ] Change label to X, Sync: listed labels change, list clears, one UNDO reverts it all.
+- [ ] Erase a listed label, then Sync: no crash, it's reported as skipped.
+- [ ] Switch drawings: list clears, dropdowns show the other drawing's styles. Close the palette: list clears.

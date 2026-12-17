@@ -112,21 +112,11 @@ namespace FeatureLineSpotLabels
             var markers = new HashSet<ObjectId>();
             foreach (ObjectId id in selectedIds)
             {
-                DBObject selected = tr.GetObject(id, OpenMode.ForRead);
-                if (selected is BlockReference reference && LabelLink.Read(reference) != null)
-                {
-                    markers.Add(id);
-                }
-                else if (selected is MText text && TextLink.TryRead(text, out Handle? owner))
-                {
-                    if (owner is Handle h && db.TryGetObjectId(h, out ObjectId markerId) && !markerId.IsErased
-                        && tr.GetObject(markerId, OpenMode.ForRead) is BlockReference m && LabelLink.Read(m) != null)
-                        markers.Add(markerId);
-                }
+                ObjectId markerId = LabelQuery.MarkerFor(db, tr, tr.GetObject(id, OpenMode.ForRead));
+                if (markerId.IsNull)
+                    result.NotSpotLabels++;   // something this tool didn't make (or a text with no marker): leave it alone
                 else
-                {
-                    result.NotSpotLabels++;   // something this tool didn't make: leave it alone
-                }
+                    markers.Add(markerId);
             }
             return markers;
         }

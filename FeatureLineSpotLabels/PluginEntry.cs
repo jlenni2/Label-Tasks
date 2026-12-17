@@ -16,7 +16,7 @@ namespace FeatureLineSpotLabels
 
             // At startup there may be no open drawing yet, hence the "?" null checks.
             documents.MdiActiveDocument?.Editor
-                .WriteMessage("\nFeature line spot labels loaded: FLSPOT, FLSPOTSTYLE, FLSPOTMARKER, FLSPOTSYNC.");
+                .WriteMessage("\nFeature line spot labels loaded: FLSPOT (P for the palette), FLSPOTSTYLE, FLSPOTMARKER, FLSPOTSYNC.");
         }
 
         public void Terminate()
