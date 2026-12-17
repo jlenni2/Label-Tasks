@@ -94,7 +94,7 @@ namespace FeatureLineSpotLabels
 
             // An MLeader has one text height and color: use the top component's.
             LabelStyleTextComponent top = ordered[0];
-            definition.TextHeightPaper = top.Text.TextHeight.Value * toPaper;
+            definition.TextHeightPaper = top.Text.Height.Value * toPaper;
             definition.TextColor = top.Text.Color.Value;
 
             // VERIFY: Border.Visible and Border.BackgroundMask property names.
@@ -109,16 +109,17 @@ namespace FeatureLineSpotLabels
 
         private static void ReadLeader(LabelStyle style, SpotStyleDefinition definition, double toPaper)
         {
-            // Civil 3D keeps leader settings under the style's Dragged State.
-            // VERIFY: these property names (Leader*) on DraggedStateComponents.
-            var dragged = style.Properties.DraggedStateComponents;
+            // The style editor shows leader settings on the Dragged State tab, but the API keeps them in
+            // their own group, Properties.Leader (DraggedStateComponents has no leader members).
+            // VERIFY: member names ArrowHeadStyle, ArrowHeadSize, Color, Type.
+            var leader = style.Properties.Leader;
 
             // EDU: Convert.ToString works whether the API returns a string or an enum, so this line
             // compiles either way. "?? ''" supplies an empty string if it returns null.
-            definition.ArrowHeadName = Convert.ToString(dragged.LeaderArrowHeadStyle.Value) ?? "";
-            definition.ArrowSizePaper = dragged.LeaderArrowHeadSize.Value * toPaper;
-            definition.LeaderColor = dragged.LeaderColor.Value;
-            definition.SplineLeader = (Convert.ToString(dragged.LeaderType.Value) ?? "").Contains("Spline");
+            definition.ArrowHeadName = Convert.ToString(leader.ArrowHeadStyle.Value) ?? "";
+            definition.ArrowSizePaper = leader.ArrowHeadSize.Value * toPaper;
+            definition.LeaderColor = leader.Color.Value;
+            definition.SplineLeader = (Convert.ToString(leader.Type.Value) ?? "").Contains("Spline");
         }
 
         private static void WarnAboutDroppedComponents(LabelStyle style, SpotStyleDefinition definition)

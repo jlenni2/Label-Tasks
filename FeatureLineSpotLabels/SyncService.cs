@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -59,15 +58,20 @@ namespace FeatureLineSpotLabels
                     continue;
                 }
 
-                // EDU: GetLeaderLineIndexes predates generics, so it returns an untyped ArrayList.
-                ArrayList lineIndexes = leader.GetLeaderLineIndexes();
+                // EDU: An MLeader holds "leaders" (groups, e.g. one each side of the text), and each leader
+                // holds leader lines. Count the lines across all leaders. These methods predate generics and
+                // return an untyped ArrayList; "foreach (int ...)" casts each item.
+                var lineIndexes = new List<int>();
+                foreach (int leaderIndex in leader.GetLeaderIndexes())
+                    foreach (int index in leader.GetLeaderLineIndexes(leaderIndex))
+                        lineIndexes.Add(index);
                 if (lineIndexes.Count != 1)
                 {
                     result.MultipleLeaders++;
                     result.Problems.Add($"{leader.Handle}: has {lineIndexes.Count} leader lines, expected 1.");
                     continue;
                 }
-                int lineIndex = (int)lineIndexes[0]!;
+                int lineIndex = lineIndexes[0];
                 Point3d arrow = leader.GetFirstVertex(lineIndex);
 
                 FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, arrow, featureLineIds, out SpotSample sample);

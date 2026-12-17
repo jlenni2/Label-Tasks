@@ -9,6 +9,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <Version>0.1.0</Version>
+    <!-- The AutoCAD assemblies are built against the Windows Desktop framework (WPF + WinForms).
+         Referencing it here removes the MSB3277 version-conflict warnings. -->
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <!-- Install folders. Override on the command line if yours differ:
