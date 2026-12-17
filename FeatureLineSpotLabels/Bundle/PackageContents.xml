@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bundle layout: FeatureLineSpotLabels.bundle\PackageContents.xml + FeatureLineSpotLabels.bundle\Contents\FeatureLineSpotLabels.dll
+     Copy the .bundle folder to %APPDATA%\Autodesk\ApplicationPlugins\ -->
+<ApplicationPackage SchemaVersion="1.0"
+                    AutodeskProduct="AutoCAD"
+                    ProductType="Application"
+                    Name="FeatureLineSpotLabels"
+                    AppVersion="0.1.0"
+                    Description="Spot elevation MLeaders linked to feature lines"
+                    ProductCode="{12DDFD2C-E0C0-4C17-B170-4FC948CE3C41}"
+                    UpgradeCode="{EB8092C4-3060-4BD2-87A1-0D8732825776}">
+  <CompanyDetails Name="Label-Tasks" />
+  <RuntimeRequirements OS="Win64" Platform="Civil3D" SeriesMin="R25.0" SeriesMax="R25.0" />
+  <Components Description="Main assembly">
+    <RuntimeRequirements OS="Win64" Platform="Civil3D" SeriesMin="R25.0" SeriesMax="R25.0" />
+    <ComponentEntry AppName="FeatureLineSpotLabels"
+                    Version="0.1.0"
+                    ModuleName="./Contents/FeatureLineSpotLabels.dll"
+                    AppDescription="FLSPOT places a label, FLSPOTSYNC re-snaps and updates labels"
+                    LoadOnAutoCADStartup="True" />
+  </Components>
+</ApplicationPackage>

@@ -1,0 +1,172 @@
+using System.Collections;
+using System.Collections.Generic;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
+using FeatureLine = Autodesk.Civil.DatabaseServices.FeatureLine;
+
+namespace FeatureLineSpotLabels
+{
+    /// <summary>Counts of what one sync did, for the summary printed at the command line.</summary>
+    internal sealed class SyncResult
+    {
+        public int Synced;
+        public int Relinked;
+        public int NotSpotLabels;
+        public int MultipleLeaders;
+        public int NoFeatureLine;
+        public List<string> Problems { get; } = new();
+    }
+
+    /// <summary>
+    /// Snaps each label's arrowhead onto its feature line, recomputes the elevation and rewrites the text.
+    /// </summary>
+    /// <remarks>
+    /// Which feature line a label belongs to:
+    ///   1. If another feature line is closer to the arrowhead than the linked one (by more than
+    ///      RelinkTolerance) and within SearchRadius, relink to it. This covers copies and labels
+    ///      dragged to a different line.
+    ///   2. Otherwise, if the linked feature line still exists, snap back onto it.
+    ///   3. Otherwise (link missing, e.g. pasted from another drawing), link to the nearest
+    ///      feature line within SearchRadius.
+    ///   4. Otherwise report the label and leave it unchanged.
+    /// </remarks>
+    internal static class SyncService
+    {
+        public static SyncResult Sync(Database db, Transaction tr, IEnumerable<ObjectId> labelIds)
+        {
+            var result = new SyncResult();
+            List<ObjectId> featureLineIds = FindModelSpaceFeatureLines(db, tr);
+
+            foreach (ObjectId id in labelIds)
+            {
+                // EDU: "is not MLeader leader" checks the type and, when it matches, gives a typed variable to use.
+                // Anything that isn't an MLeader is skipped instead of causing a cast exception.
+                if (tr.GetObject(id, OpenMode.ForRead) is not MLeader leader)
+                {
+                    result.NotSpotLabels++;
+                    continue;
+                }
+
+                LabelLink? link = LabelLink.Read(leader);
+                if (link == null)
+                {
+                    result.NotSpotLabels++;   // an MLeader this tool didn't make: leave it alone
+                    continue;
+                }
+
+                // EDU: GetLeaderLineIndexes predates generics, so it returns an untyped ArrayList.
+                ArrayList lineIndexes = leader.GetLeaderLineIndexes();
+                if (lineIndexes.Count != 1)
+                {
+                    result.MultipleLeaders++;
+                    result.Problems.Add($"{leader.Handle}: has {lineIndexes.Count} leader lines, expected 1.");
+                    continue;
+                }
+                int lineIndex = (int)lineIndexes[0]!;
+                Point3d arrow = leader.GetFirstVertex(lineIndex);
+
+                FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, arrow, featureLineIds, out SpotSample sample);
+                if (featureLine == null)
+                {
+                    result.NoFeatureLine++;
+                    result.Problems.Add($"{leader.Handle}: no feature line within {SpotLabelSettings.SearchRadius} units.");
+                    continue;
+                }
+
+                leader.UpgradeOpen();
+
+                // Keep the arrowhead's own Z so the MLeader stays flat in its plane; only X and Y move.
+                leader.SetFirstVertex(lineIndex, new Point3d(sample.PointOnLine.X, sample.PointOnLine.Y, arrow.Z));
+
+                // EDU: The MText property hands back a copy, not the text inside the MLeader.
+                // Editing the copy changes nothing until it's assigned back.
+                MText text = leader.MText;
+                text.Contents = SpotLabelFormatter.Format(sample.Elevation);
+                leader.MText = text;
+
+                // Nullable<T>.Equals: false when the stored handle is null or different.
+                if (!link.FeatureLineHandle.Equals(featureLine.Handle))
+                {
+                    LabelLink.Write(leader, featureLine.Handle);
+                    result.Relinked++;
+                }
+                result.Synced++;
+            }
+
+            return result;
+        }
+
+        private static FeatureLine? ChooseFeatureLine(Database db, Transaction tr, LabelLink link, Point3d arrow,
+                                                      List<ObjectId> featureLineIds, out SpotSample sample)
+        {
+            FeatureLine? linked = OpenLinkedFeatureLine(db, tr, link);
+            SpotSample linkedSample = linked != null ? FeatureLineSampler.Sample(linked, arrow) : default;
+
+            FeatureLine? nearest = null;
+            SpotSample nearestSample = default;
+            foreach (ObjectId id in featureLineIds)
+            {
+                var candidate = (FeatureLine)tr.GetObject(id, OpenMode.ForRead);
+                SpotSample s = FeatureLineSampler.Sample(candidate, arrow);
+                if (nearest == null || s.PlanDistance < nearestSample.PlanDistance)
+                {
+                    nearest = candidate;
+                    nearestSample = s;
+                }
+            }
+
+            bool nearestInRange = nearest != null && nearestSample.PlanDistance <= SpotLabelSettings.SearchRadius;
+
+            // Rule 1: a different line is clearly closer and in range.
+            if (nearestInRange && (linked == null
+                    || nearestSample.PlanDistance < linkedSample.PlanDistance - SpotLabelSettings.RelinkTolerance))
+            {
+                sample = nearestSample;   // also covers rule 3 (no linked line)
+                return nearest;
+            }
+
+            // Rule 2: stay on the linked line.
+            if (linked != null)
+            {
+                sample = linkedSample;
+                return linked;
+            }
+
+            // Rule 4: nothing to attach to.
+            sample = default;
+            return null;
+        }
+
+        private static FeatureLine? OpenLinkedFeatureLine(Database db, Transaction tr, LabelLink link)
+        {
+            if (link.FeatureLineHandle is not Handle handle)
+                return null;
+
+            // The handle might not exist (deleted line, or a label pasted from another drawing),
+            // might point at something erased, or in theory at a non-feature-line object.
+            if (!db.TryGetObjectId(handle, out ObjectId id) || id.IsNull || id.IsErased)
+                return null;
+
+            return tr.GetObject(id, OpenMode.ForRead) as FeatureLine;
+        }
+
+        private static List<ObjectId> FindModelSpaceFeatureLines(Database db, Transaction tr)
+        {
+            // EDU: Every ObjectId knows its object's class (an RXClass) without opening the object.
+            // Checking ObjectClass first avoids opening every line, block and text in model space.
+            RXClass featureLineClass = RXObject.GetClass(typeof(FeatureLine));
+
+            var modelSpace = (BlockTableRecord)tr.GetObject(
+                SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+
+            var ids = new List<ObjectId>();
+            foreach (ObjectId id in modelSpace)
+            {
+                if (id.ObjectClass.IsDerivedFrom(featureLineClass))
+                    ids.Add(id);
+            }
+            return ids;
+        }
+    }
+}
