@@ -1,15 +1,110 @@
-<!-- The palette's layout. WPF builds the controls from this markup; the code that reacts to them
-     is in SpotPaletteControl.xaml.cs. x:Name gives a control a field name usable from that code. -->
+<!-- The palette's layout, styled after FeatureLink's editor panel (same colors, header bar and status bar).
+     WPF builds the controls from this markup; the code that reacts to them is in SpotPaletteControl.xaml.cs.
+     x:Name gives a control a field name usable from that code. -->
 <UserControl x:Class="FeatureLineSpotLabels.SpotPaletteControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             MinWidth="240">
-    <!-- A DockPanel stacks the Top and Bottom parts at the edges; the last child (the list) fills the middle. -->
-    <DockPanel Margin="6">
+             FontFamily="Segoe UI" FontSize="12" Background="#F1F4F1" Foreground="#18241D" MinWidth="280">
 
-        <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="New labels (FLSPOT)" FontWeight="Bold" Margin="0,0,0,4"/>
-            <Grid Margin="0,0,0,8">
+    <!-- Resources: named styles reused below. A Style with no x:Key applies to every control of its type here. -->
+    <UserControl.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,0,6,4"/>
+            <Setter Property="MinHeight" Value="27"/>
+        </Style>
+        <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="6,1"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#254334"/>
+            <Setter Property="Margin" Value="0,0,0,5"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,8,4"/>
+            <Setter Property="Foreground" Value="#41604B"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="MinHeight" Value="24"/>
+        </Style>
+        <Style x:Key="RowCell" TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#285C3E"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="NumericText" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Padding" Value="3,0,5,0"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>   <!-- header bar -->
+            <RowDefinition Height="5"/>
+            <RowDefinition Height="Auto"/>   <!-- new labels -->
+            <RowDefinition Height="5"/>
+            <RowDefinition Height="*"/>      <!-- labels to edit: takes the remaining height -->
+            <RowDefinition Height="Auto"/>   <!-- status bar -->
+        </Grid.RowDefinitions>
+
+        <!-- Header bar: title, drawing, main actions -->
+        <Border Background="#20392C" Padding="10,7">
+            <StackPanel>
+                <TextBlock Foreground="#F3FBF4" FontWeight="SemiBold" FontSize="16" Text="FL Spot Labels   /   Spot elevations"/>
+                <TextBlock x:Name="DrawingLabel" Foreground="#D4E5D9" TextTrimming="CharacterEllipsis" Margin="0,0,0,7"/>
+                <WrapPanel>
+                    <Button x:Name="SyncButton" Content="Sync all" FontWeight="SemiBold" Click="SyncButton_Click"
+                            ToolTip="Apply the style changes below to the listed labels, then move every label to the nearest feature line and update its values."/>
+                    <Button x:Name="SelectButton" Content="Select in CAD" Click="SelectButton_Click"
+                            ToolTip="Pick labels (marker or text) in the drawing to add to the list."/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- New labels: what FLSPOT places -->
+        <Border Grid.Row="2" Background="#FFFFFF" Padding="8,6,8,2">
+            <StackPanel>
+                <TextBlock Text="New labels (FLSPOT)" Style="{StaticResource Heading}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Label style" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CurrentLabelBox" Grid.Column="1" SelectionChanged="CurrentLabelBox_SelectionChanged"/>
+                    <TextBlock Text="Marker style" Grid.Row="1" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="CurrentMarkerBox" Grid.Row="1" Grid.Column="1" SelectionChanged="CurrentMarkerBox_SelectionChanged"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Labels to edit: list, then the style changes Sync applies to it -->
+        <DockPanel Grid.Row="4" Background="#FFFFFF">
+            <StackPanel DockPanel.Dock="Top" Margin="8,6,8,0">
+                <TextBlock Text="Labels to edit" Style="{StaticResource Heading}"/>
+                <ComboBox x:Name="ByStyleBox" DropDownOpened="ByStyleBox_DropDownOpened" SelectionChanged="ByStyleBox_SelectionChanged"
+                          ToolTip="Add every label that uses a style. Counts are for the whole drawing."/>
+                <WrapPanel>
+                    <Button Content="Remove" Style="{StaticResource SmallButton}" Click="RemoveButton_Click"
+                            ToolTip="Remove the selected rows (Ctrl or Shift+click for several)."/>
+                    <Button Content="Clear" Style="{StaticResource SmallButton}" Click="ClearButton_Click"/>
+                    <TextBlock x:Name="CountText" VerticalAlignment="Center" Margin="2,0,0,4" Foreground="#41604B"/>
+                </WrapPanel>
+            </StackPanel>
+
+            <Grid DockPanel.Dock="Bottom" Margin="8,6,8,2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -18,59 +113,32 @@
                     <RowDefinition/>
                     <RowDefinition/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="Label style" VerticalAlignment="Center" Margin="0,0,6,2"/>
-                <ComboBox x:Name="CurrentLabelBox" Grid.Column="1" Margin="0,0,0,2"
-                          SelectionChanged="CurrentLabelBox_SelectionChanged"/>
-                <TextBlock Text="Marker style" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <ComboBox x:Name="CurrentMarkerBox" Grid.Row="1" Grid.Column="1"
-                          SelectionChanged="CurrentMarkerBox_SelectionChanged"/>
+                <TextBlock Text="Change label to" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="ChangeLabelBox" Grid.Column="1"
+                          ToolTip="Applied to the listed labels at Sync. Picking their current style re-applies it."/>
+                <TextBlock Text="Change marker to" Grid.Row="1" Style="{StaticResource FieldLabel}"/>
+                <ComboBox x:Name="ChangeMarkerBox" Grid.Row="1" Grid.Column="1"
+                          ToolTip="Applied to the listed labels at Sync. Picking their current style re-applies it."/>
             </Grid>
 
-            <Separator Margin="0,0,0,6"/>
-            <TextBlock Text="Edit labels" FontWeight="Bold" Margin="0,0,0,4"/>
-            <Button x:Name="SelectButton" Content="Select labels in drawing" Margin="0,0,0,4"
-                    Click="SelectButton_Click"/>
-            <ComboBox x:Name="ByStyleBox" Margin="0,0,0,4"
-                      DropDownOpened="ByStyleBox_DropDownOpened"
-                      SelectionChanged="ByStyleBox_SelectionChanged"/>
-        </StackPanel>
+            <!-- Read-only list. SelectionMode Extended: Ctrl+click and Shift+click pick several rows. -->
+            <DataGrid x:Name="RowList" Margin="8,0" AutoGenerateColumns="False" IsReadOnly="True"
+                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                      SelectionUnit="FullRow" SelectionMode="Extended" RowHeaderWidth="0" HeadersVisibility="Column"
+                      GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E0E8E0" AlternatingRowBackground="#F3F6F3"
+                      RowHeight="24" BorderBrush="#CBD6CE" CellStyle="{StaticResource RowCell}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Elev." Width="64" Binding="{Binding Elevation}" ElementStyle="{StaticResource NumericText}"/>
+                    <DataGridTextColumn Header="Label style" Width="*" Binding="{Binding LabelStyle}"/>
+                    <DataGridTextColumn Header="Marker" Width="90" Binding="{Binding MarkerStyle}"/>
+                    <DataGridTextColumn Header="Handle" Width="56" Binding="{Binding Handle}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
 
-        <StackPanel DockPanel.Dock="Bottom">
-            <Grid Margin="0,4,0,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition/>
-                    <RowDefinition/>
-                </Grid.RowDefinitions>
-                <TextBlock Text="Change label to" VerticalAlignment="Center" Margin="0,0,6,2"/>
-                <ComboBox x:Name="ChangeLabelBox" Grid.Column="1" Margin="0,0,0,2"/>
-                <TextBlock Text="Change marker to" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <ComboBox x:Name="ChangeMarkerBox" Grid.Row="1" Grid.Column="1"/>
-            </Grid>
-            <Button x:Name="SyncButton" Content="Sync (apply changes, sync all labels)" FontWeight="Bold"
-                    Padding="0,4" Click="SyncButton_Click"/>
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="Gray"/>
-        </StackPanel>
-
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
-            <Button Content="Remove" Width="70" Margin="0,0,4,0" Click="RemoveButton_Click"/>
-            <Button Content="Clear" Width="70" Margin="0,0,8,0" Click="ClearButton_Click"/>
-            <TextBlock x:Name="CountText" VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <!-- SelectionMode Extended: Ctrl+click and Shift+click pick several rows, for Remove. -->
-        <ListView x:Name="RowList" SelectionMode="Extended">
-            <ListView.View>
-                <GridView>
-                    <GridViewColumn Header="Elev." Width="60" DisplayMemberBinding="{Binding Elevation}"/>
-                    <GridViewColumn Header="Label style" Width="110" DisplayMemberBinding="{Binding LabelStyle}"/>
-                    <GridViewColumn Header="Marker" Width="80" DisplayMemberBinding="{Binding MarkerStyle}"/>
-                    <GridViewColumn Header="Handle" Width="55" DisplayMemberBinding="{Binding Handle}"/>
-                </GridView>
-            </ListView.View>
-        </ListView>
-    </DockPanel>
+        <!-- Status bar -->
+        <Border Grid.Row="5" Background="#E4EDE5" Padding="8,5" Margin="0,5,0,0">
+            <TextBlock x:Name="StatusText" Foreground="#2A4C38" TextWrapping="Wrap"/>
+        </Border>
+    </Grid>
 </UserControl>

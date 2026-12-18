@@ -1,0 +1,49 @@
+<!-- The "which number?" popup Sync shows when a label's text has more than one number.
+     Same colors as the palette. The code behind it is in NumberChoiceWindow.xaml.cs. -->
+<Window x:Class="FeatureLineSpotLabels.NumberChoiceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FL Spot Labels - which number?" Width="440" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        FontFamily="Segoe UI" FontSize="12" Background="#F1F4F1" Foreground="#18241D">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="MinHeight" Value="27"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#254334"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#20392C" Padding="10,7">
+            <StackPanel>
+                <TextBlock Foreground="#F3FBF4" FontWeight="SemiBold" FontSize="14" Text="⚠  More than one number in this label"/>
+                <TextBlock x:Name="LabelInfo" Foreground="#D4E5D9" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Margin="10,8,10,10">
+            <TextBlock Text="Label text" Style="{StaticResource Heading}"/>
+            <TextBox x:Name="PlainTextBox" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="110"
+                     VerticalScrollBarVisibility="Auto" Background="#FFFFFF" Padding="4" Margin="0,0,0,8"/>
+
+            <TextBlock x:Name="Prompt" Style="{StaticResource Heading}" TextWrapping="Wrap"/>
+            <!-- Double-click a number to replace it straight away. -->
+            <ListBox x:Name="NumberList" MaxHeight="160" Margin="0,0,0,8" MouseDoubleClick="ReplaceClicked"/>
+
+            <CheckBox x:Name="ApplyToRestBox" Margin="0,0,0,10" Foreground="#41604B"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <!-- IsDefault: Enter presses it. IsCancel: Esc presses it. -->
+                <Button Content="Replace" FontWeight="SemiBold" IsDefault="True" Click="ReplaceClicked"/>
+                <Button Content="Skip label" Click="SkipClicked" ToolTip="Leave this label's text as it is."/>
+                <Button Content="Cancel sync" IsCancel="True" ToolTip="Stop the sync. Nothing in the drawing changes."/>
+            </StackPanel>
+        </StackPanel>
+    </DockPanel>
+</Window>

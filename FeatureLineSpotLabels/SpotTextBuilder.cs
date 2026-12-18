@@ -5,7 +5,10 @@ using Autodesk.AutoCAD.Geometry;
 
 namespace FeatureLineSpotLabels
 {
-    /// <summary>Creates a label's MText and applies its style. Used when a label is placed and on every sync.</summary>
+    /// <summary>
+    /// Creates a label's MText and applies its style. A full Apply happens only when a label is placed or its
+    /// style is changed; an ordinary sync only swaps the elevation number (see TextNumbers).
+    /// </summary>
     internal static class SpotTextBuilder
     {
         /// <summary>Creates the MText at a location, linked back to its marker. The marker must be in the database.</summary>
@@ -52,6 +55,32 @@ namespace FeatureLineSpotLabels
                 text.UseBackgroundColor = true;     // mask with the drawing background color
                 text.BackgroundScaleFactor = 1.25;
             }
+        }
+
+        /// <summary>
+        /// Which number in the style's text is the elevation, and how many numbers there are. Found by filling
+        /// in the text twice with different elevations and seeing which number changes.
+        /// Index -1 when that isn't exactly one number (e.g. a style that shows the elevation twice).
+        /// </summary>
+        public static (int Index, int Count) LocateElevation(ResolvedSpotStyle style, SpotValues values)
+        {
+            List<TextNumber> a = TextNumbers.Find(Compose(style.Definition, values, style.DrawingUnit, 1));
+            // EDU: "with" on a record struct copies it with one value changed; the original stays as it was.
+            List<TextNumber> b = TextNumbers.Find(Compose(style.Definition, values with { Elevation = values.Elevation + 1111.111 },
+                                                          style.DrawingUnit, 1));
+            if (a.Count != b.Count)
+                return (-1, a.Count);
+
+            int index = -1;
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i].Text == b[i].Text)
+                    continue;
+                if (index >= 0)
+                    return (-1, a.Count);   // more than one number follows the elevation
+                index = i;
+            }
+            return (index, a.Count);
         }
 
         /// <summary>

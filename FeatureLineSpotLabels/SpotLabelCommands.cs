@@ -125,9 +125,9 @@ namespace FeatureLineSpotLabels
                 ed.WriteMessage($"\nIgnored {result.NotSpotLabels} selected object(s) that are not feature line spot labels.");
             foreach (string message in result.StyleMessages)
                 ed.WriteMessage($"\n  {message}");
-            if (result.NoFeatureLine > 0)
+            if (result.Problems.Count > 0)
             {
-                ed.WriteMessage($"\nSkipped {result.NoFeatureLine} label(s):");
+                ed.WriteMessage($"\n{result.Problems.Count} label(s) not fully updated (handles listed):");
                 foreach (string problem in result.Problems)
                     ed.WriteMessage($"\n  {problem}");
             }

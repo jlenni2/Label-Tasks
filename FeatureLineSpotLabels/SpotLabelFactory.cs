@@ -19,11 +19,14 @@ namespace FeatureLineSpotLabels
             BlockReference markerRef = MarkerBuilder.Create(db, tr, spot, marker, style.Layer);
             MText text = SpotTextBuilder.Create(db, tr, markerRef, style, values, scale, spot + style.DefaultOffset(scale));
 
+            (int numberIndex, int numberCount) = SpotTextBuilder.LocateElevation(style, values);
             var link = new LabelLink(featureLineHandle,
                                      style.IsPlain ? null : style.Definition.CivilStyleName,
                                      marker.Definition.CivilStyleName,
                                      scale,
-                                     text.Handle);
+                                     text.Handle,
+                                     numberIndex,
+                                     numberCount);
             link.Write(markerRef);
         }
     }

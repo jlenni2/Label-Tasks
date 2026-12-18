@@ -60,7 +60,8 @@ namespace FeatureLineSpotLabels
             UpdateCount();
             ReloadStyles();
             ResetChangeBoxes();
-            SetStatus(doc == null ? "No drawing open." : $"Drawing: {Path.GetFileName(doc.Name)}");
+            DrawingLabel.Text = doc == null ? "No drawing open" : Path.GetFileName(doc.Name);
+            SetStatus(doc == null ? "No drawing open." : "Ready.");
         }
 
         /// <summary>Adds rows, skipping labels already in the list.</summary>
@@ -292,6 +293,7 @@ namespace FeatureLineSpotLabels
         private void RemoveButton_Click(object sender, RoutedEventArgs e)
         {
             // ToList first: removing rows while looping over the live selection would change it mid-loop.
+            // EDU: Cast<LabelRow>() turns the grid's untyped SelectedItems list into LabelRow items for the loop.
             foreach (LabelRow row in RowList.SelectedItems.Cast<LabelRow>().ToList())
                 _rows.Remove(row);
             UpdateCount();

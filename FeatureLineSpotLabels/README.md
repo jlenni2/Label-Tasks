@@ -33,7 +33,8 @@ For everything except placing labels. It shows one drawing at a time, the active
 - **Add labels by style:** lists the label and marker styles existing labels use, with counts; picking one adds all those labels.
 - **List:** elevation, label style, marker style, handle. Remove (Ctrl/Shift+click for several) and Clear.
 - **Change label to / Change marker to:** `<keep>` leaves that style alone.
-- **Sync:** applies the "change to" styles to the listed labels, then syncs every label in the drawing, as one undo step.
+- **Sync all** (header bar): restyles the listed labels that have a "change to" style, then syncs every label
+  in the drawing, as one undo step. See below for what an ordinary sync changes.
 
 The list clears after Sync, when the palette closes, and when you switch drawings. It isn't live: a row
 shows the label as it was when added. A listed label erased in the meantime is skipped at Sync and counted.
@@ -42,13 +43,31 @@ The buttons run `FLSPOTPALADD` and `FLSPOTPALSYNC` at the command line (that's h
 selection prompts and undo). Typed by hand they only work while the palette is open on that drawing.
 
 ## What Sync changes, and what it doesn't
-- **Marker:** position (snapped onto the nearest feature line in plan, its own Z kept), block, scale and color from the marker style.
-- **Values:** elevation, northing and easting are re-read from that point. The label and marker styles stay the same.
-- **Text:** contents, height, color, text style, attachment, border and mask from the label style. Manual
-  formatting edits to the text are overwritten.
-- **Position:** never reset. The text moves by the same distance the marker moved, so any offset you gave
-  it is kept. If the annotation scale changed since the last sync, that offset scales by the same ratio.
-- **Rotation and layer:** never changed, on either object. Use ROTATE or the Properties palette.
+On every label:
+- **Marker position:** snapped onto the nearest feature line in plan (its own Z kept).
+- **Text position:** moved by the same distance as the marker, so any offset you gave it is kept.
+- **Elevation number:** only that number in the text is replaced, at the same number of decimals. Every
+  other character and all formatting stay exactly as they are, including edits made by hand.
+- **Never:** rotation, layer, or any other text.
+
+Which number is the elevation:
+- If the text has one number, that one.
+- When a label is placed or restyled, the tool works out which of its numbers is the elevation and stores
+  that (and how many numbers there were) in the marker's XData. Later syncs reuse it silently as long as
+  the text still has the same count of numbers.
+- Otherwise (the text was edited and now has a different count of numbers, or an older label), a popup
+  lists the numbers and asks which to replace: **Replace**, **Skip label** (left as is, listed at the command
+  line), or **Cancel sync** (nothing in the drawing changes). "Same choice for every other label with N
+  numbers" answers the rest of that sync.
+- Numbers inside formatting codes (like the 1.6 in `\H1.6;`) are ignored. Comma decimals aren't recognized.
+
+Only labels **in the palette's list with a "change to" style** are restyled: their text gets the label style's
+height, color, text style, attachment, border, mask and contents again (at the current annotation scale, with
+the text offset scaled to match), and/or their marker gets the marker style's block, size and color. Picking
+the style a label already has counts too: that's how to bring labels up to date after editing a Civil 3D
+style or changing the annotation scale.
+
+A text that has to be recreated (erased, or its marker was copied alone) is created fully styled.
 
 ## Copies and deletions
 - Marker and text copied together: they stay linked (AutoCAD translates the handles stored in XData).
@@ -71,6 +90,7 @@ The two objects
  SpotTextBuilder      creates the MText and applies a style + values to it (shared by create and sync)
  LabelLink            marker XData (FLSPOTLABEL): feature line, label style, marker style, last scale, text handle
  TextLink             text XData (FLSPOTTEXT): points back to its marker
+ TextNumbers          finds the numbers in MText contents (skipping formatting codes) and replaces one
 
 Style translation
  SpotStyleResolver    style name -> ResolvedSpotStyle / ResolvedMarker, cached once per command
@@ -90,6 +110,7 @@ Palette/
  SpotPaletteControl.xaml  the layout (WPF)
  SpotPaletteControl.xaml.cs  dropdowns, list, buttons; only reads the drawing
  PaletteCommands          FLSPOTPALADD / FLSPOTPALSYNC, the commands the buttons send
+ NumberChoiceWindow       the "which number?" popup Sync shows
 ```
 
 ## Style translation
@@ -156,3 +177,13 @@ MIRROR or ARRAY are labels too.
       label and marker style unchanged.
 - [ ] A label where two feature lines meet stays on the same line over repeated syncs.
 - [ ] FLSPOTSTYLE, FLSPOTMARKER and FLSPOTSYNC are gone ("Unknown command").
+
+## Verify (phase 7, number-only sync and FeatureLink-style palette)
+- [ ] It builds. Likely trouble spots: `Application.ShowModalWindow` in `PaletteCommands`, the new XAML files.
+- [ ] Palette looks like FeatureLink's: dark header with drawing name, Sync all and Select in CAD.
+- [ ] Change a label's height or color by hand, move its feature line, Sync: only the elevation number changes.
+- [ ] Add text with a number to a label (e.g. "TC 12"), Sync: popup lists both numbers. Replace, Skip and
+      Cancel sync all do what they say; Cancel leaves the drawing untouched.
+- [ ] Sync again without editing: no popup (the choice was remembered).
+- [ ] A style showing elevation, northing and easting: placing and syncing don't ask.
+- [ ] Change label to (same style), Sync: the label gets the style's formatting back.

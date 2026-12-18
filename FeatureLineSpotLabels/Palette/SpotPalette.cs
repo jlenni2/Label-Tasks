@@ -46,11 +46,13 @@ namespace FeatureLineSpotLabels
             {
                 Style = PaletteSetStyles.ShowCloseButton | PaletteSetStyles.ShowAutoHideButton
                       | PaletteSetStyles.ShowPropertiesMenu,
-                MinimumSize = new System.Drawing.Size(260, 420),
+                MinimumSize = new System.Drawing.Size(300, 480),
+                Size = new System.Drawing.Size(380, 680),
                 DockEnabled = DockSides.Left | DockSides.Right,
             };
             // EDU: AddVisual hosts a WPF control. (AddVisual is for WPF; Add is for Windows Forms controls.)
-            set.AddVisual("Labels", control);
+            // "true" resizes the control with the palette, the same as FeatureLink does.
+            set.AddVisual("Labels", control, true);
 
             // Closing the palette clears the list.
             set.StateChanged += (sender, e) =>

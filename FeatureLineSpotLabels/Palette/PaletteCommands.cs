@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.AutoCAD.ApplicationServices;
@@ -5,6 +6,9 @@ using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
 using AcApp = Autodesk.AutoCAD.ApplicationServices.Core.Application;
+// EDU: Two Application classes: Core.Application (no user interface, used for documents) and this one in
+// AcMgd, which can show windows. ShowModalWindow is only on this one.
+using AcUiApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using Choice = FeatureLineSpotLabels.SpotPaletteControl.Choice;
 using ChoiceKind = FeatureLineSpotLabels.SpotPaletteControl.ChoiceKind;
 
@@ -90,6 +94,11 @@ namespace FeatureLineSpotLabels
                 var (markerIds, labelChange, markerChange) = palette.GetPending();
                 Database db = doc.Database;
                 int changed = 0, missing = 0;
+                // Only labels whose style the palette set get restyled; the rest only get new values.
+                // Picking a style a label already has still counts: that's how to refresh it after
+                // editing the Civil 3D style or changing the annotation scale.
+                var restyleText = new HashSet<ObjectId>();
+                var restyleMarker = new HashSet<ObjectId>();
                 SyncResult result;
 
                 // One transaction: the style changes and the sync are one undo step, and if anything
@@ -107,6 +116,11 @@ namespace FeatureLineSpotLabels
                             continue;
                         }
 
+                        if (labelChange is { Kind: ChoiceKind.Plain or ChoiceKind.Style })
+                            restyleText.Add(id);
+                        if (markerChange is { Kind: ChoiceKind.Style })
+                            restyleMarker.Add(id);
+
                         LabelLink updated = link with
                         {
                             StyleName = Apply(labelChange, link.StyleName),
@@ -121,12 +135,13 @@ namespace FeatureLineSpotLabels
                     }
 
                     // ToList: AllMarkers reads model space lazily, and Sync changes it (it can add texts).
-                    result = SyncService.Sync(db, tr, LabelQuery.AllMarkers(db, tr).ToList());
+                    result = SyncService.Sync(db, tr, LabelQuery.AllMarkers(db, tr).ToList(), restyleText, restyleMarker,
+                                              AskWhichNumber());
                     tr.Commit();
                 }
 
-                if (changed > 0)
-                    ed.WriteMessage($"\nChanged the style of {changed} label(s).");
+                if (restyleText.Count + restyleMarker.Count > 0)
+                    ed.WriteMessage($"\nRestyled {restyleText.Count} text(s) and {restyleMarker.Count} marker(s); {changed} changed style.");
                 if (missing > 0)
                     ed.WriteMessage($"\nSkipped {missing} listed label(s) that no longer exist.");
                 SpotLabelCommands.Report(ed, result);
@@ -134,10 +149,52 @@ namespace FeatureLineSpotLabels
                 palette.AfterSync($"Synced {result.Synced} label(s); changed {changed}."
                                   + (missing > 0 ? $" {missing} listed label(s) no longer existed." : ""));
             }
+            catch (OperationCanceledException)
+            {
+                // Thrown by the popup's Cancel sync. The transaction wasn't committed, so nothing changed.
+                ed.WriteMessage("\nSync cancelled. Nothing was changed.");
+                SpotPalette.Control?.SetStatus("Sync cancelled. Nothing was changed; the list is kept.");
+            }
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nFLSPOTPALSYNC failed: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// The question Sync asks when a label has several numbers: shows the popup, and remembers a
+        /// "same choice for the rest" answer per count of numbers until this sync ends.
+        /// </summary>
+        // EDU: This returns a function. The lambda "captures" the remembered dictionary: each sync gets
+        // a fresh dictionary, which lives as long as the function that uses it.
+        private static Func<NumberQuestion, int> AskWhichNumber()
+        {
+            var remembered = new Dictionary<int, int>();   // count of numbers -> index to use (-1 = skip)
+            return question =>
+            {
+                int count = question.Numbers.Count;
+                if (remembered.TryGetValue(count, out int index))
+                    return index;
+
+                var window = new NumberChoiceWindow(question);
+                AcUiApp.ShowModalWindow(window);
+                switch (window.Result)
+                {
+                    case NumberChoiceWindow.Outcome.Replace:
+                        index = window.ChosenIndex;
+                        break;
+                    case NumberChoiceWindow.Outcome.Skip:
+                        index = -1;
+                        break;
+                    default:
+                        // EDU: Throwing ends the sync from deep inside SyncService. The "using" transaction is
+                        // disposed without Commit on the way out, which undoes everything the sync did.
+                        throw new OperationCanceledException();
+                }
+                if (window.ApplyToRest)
+                    remembered[count] = index;
+                return index;
+            };
         }
 
         /// <summary>The new style name for a "change to" choice. Keep (or nothing chosen) leaves it as it is.</summary>
