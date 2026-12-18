@@ -10,6 +10,10 @@ Spot elevation labels for Civil 3D feature lines. Civil 3D 2025 (.NET 10 update 
 
 Both are ordinary AutoCAD objects: select, move, rotate and edit either one in the Properties palette.
 
+## To do
+- **UI touch-ups:** the palette and the command options work, but need some adjustments to their
+  layout and behavior. Details to be decided.
+
 ## Commands
 | Command | What it does |
 |---|---|
