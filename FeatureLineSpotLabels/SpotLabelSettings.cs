@@ -17,15 +17,9 @@ namespace FeatureLineSpotLabels
         public const double PlainTextHeightPaper = 0.08;
 
         /// <summary>
-        /// How far (plan distance, drawing units) Sync looks for a feature line when a label
-        /// should be linked to a different one, e.g. a copy placed near another feature line.
+        /// Two feature lines closer to a label than this to each other (plan distance, drawing units) count as
+        /// a tie, and the label stays on the line it was on. Matters where lines touch, e.g. a TC line meeting an FL line.
         /// </summary>
-        public const double SearchRadius = 5.0;
-
-        /// <summary>
-        /// Another feature line must be closer than the linked one by more than this before Sync relinks.
-        /// Keeps a label on its own line when two lines touch (e.g. where a TC line meets an FL line).
-        /// </summary>
-        public const double RelinkTolerance = 0.01;
+        public const double TieTolerance = 0.01;
     }
 }

@@ -14,20 +14,21 @@ Both are ordinary AutoCAD objects: select, move, rotate and edit either one in t
 - **UI touch-ups:** the palette and the command options work, but need some adjustments to their
   layout and behavior. Details to be decided.
 
-## Commands
+## Command
 | Command | What it does |
 |---|---|
-| `FLSPOTSTYLE` | Lists the drawing's spot elevation label styles; pick the one `FLSPOT` uses (0 = plain text). Remembered for the AutoCAD session. |
-| `FLSPOTMARKER` | Lists the drawing's marker styles; pick the one `FLSPOT` uses. A marker style is required; `FLSPOT` asks for one if none is set. |
-| `FLSPOT` | Select a feature line, then pick spots on it until Enter. Each spot gets a marker, and a text at the label style's offset. Type `P` (Palette) at the first prompt to open the palette instead. |
-| `FLSPOTSYNC` | Snaps each marker back onto its feature line, recomputes the values, rewrites the text from its style. Uses the markers or texts selected before the command; with nothing selected, syncs every label in the drawing. |
+| `FLSPOT` | Pick spots until Enter. Each pick snaps to the nearest point on the nearest feature line and gets a marker, and a text at the label style's offset. Type `P` (Palette) to open the palette. |
 
 Labels are not dynamic. After editing feature lines, moving labels, editing a style or changing the
-annotation scale, run `FLSPOTSYNC`.
+annotation scale, press Sync in the palette.
+
+A label isn't tied to one feature line. Placing and syncing both use the nearest feature line in model
+space, however far away. If a label sits where two lines meet (within `TieTolerance`, 0.01), it stays on
+the line it was on.
 
 ## The palette (FLSPOT, then P)
 For everything except placing labels. It shows one drawing at a time, the active one.
-- **New labels:** label style and marker style that `FLSPOT` uses. Same setting as `FLSPOTSTYLE`/`FLSPOTMARKER`.
+- **New labels:** label style and marker style that `FLSPOT` uses. A marker style is required; `FLSPOT` opens the palette if none is set.
 - **Select labels in drawing:** pick markers or texts; a marker and its own text count as one label.
 - **Add labels by style:** lists the label and marker styles existing labels use, with counts; picking one adds all those labels.
 - **List:** elevation, label style, marker style, handle. Remove (Ctrl/Shift+click for several) and Clear.
@@ -41,7 +42,8 @@ The buttons run `FLSPOTPALADD` and `FLSPOTPALSYNC` at the command line (that's h
 selection prompts and undo). Typed by hand they only work while the palette is open on that drawing.
 
 ## What Sync changes, and what it doesn't
-- **Marker:** position (snapped onto the line in plan, its own Z kept), block, scale and color from the marker style.
+- **Marker:** position (snapped onto the nearest feature line in plan, its own Z kept), block, scale and color from the marker style.
+- **Values:** elevation, northing and easting are re-read from that point. The label and marker styles stay the same.
 - **Text:** contents, height, color, text style, attachment, border and mask from the label style. Manual
   formatting edits to the text are overwritten.
 - **Position:** never reset. The text moves by the same distance the marker moved, so any offset you gave
@@ -57,12 +59,12 @@ selection prompts and undo). Typed by hand they only work while the palette is o
 
 ## How the files fit together
 ```
-SpotLabelCommands   the four commands: prompts, transactions, command-line summary
+SpotLabelCommands   FLSPOT: prompts, transactions, and the sync summary printed at the command line
 CurrentStyles       the label/marker style for new labels, shared by the commands and the palette
 LabelQuery          finds labels: marker for a selected object, all markers, one palette row
- ├─ FeatureLineSampler   geometry only: closest point on a feature line, its elevation/northing/easting
+ ├─ FeatureLineSampler   geometry only: nearest feature line, closest point on it, its elevation/northing/easting
  ├─ SpotLabelFactory     creates a new label: marker + text + both XData links
- └─ SyncService          for each marker: choose feature line, snap, restyle, move the text with it
+ └─ SyncService          for each marker: nearest feature line, snap, rewrite values, move the text with it
 
 The two objects
  MarkerBuilder        builds the marker block per marker style; creates/updates marker references
@@ -119,14 +121,6 @@ XData. Sync only touches block references carrying `FLSPOTLABEL` and MText carry
 other object is ignored. XData travels with the entity, so labels made with COPY, COPYCLIP/PASTECLIP,
 MIRROR or ARRAY are labels too.
 
-## How Sync picks the feature line
-A copy still carries its original's link, so Sync can't trust the link alone:
-1. A different feature line clearly closer to the marker (and within `SearchRadius`, 5 units) wins.
-   Copies placed on another line relink here.
-2. Otherwise the marker snaps back to its linked feature line.
-3. If the link is gone (line deleted, label pasted from another drawing), the nearest line within `SearchRadius`.
-4. Otherwise it's reported by handle and left unchanged.
-
 ## Build and load
 1. Open `FeatureLineSpotLabels.csproj` in Visual Studio, or run `dotnet build -c Release`.
    Assembly paths assume `C:\Program Files\Autodesk\AutoCAD 2025\`. Override with `-p:AcadDir=...`.
@@ -144,15 +138,21 @@ A copy still carries its original's link, so Sync can't trust the link alone:
 - [ ] Copy marker + text together, sync: the copy keeps its own text (no new one created).
 - [ ] Copy a marker alone, sync: it gets a new text. Erase a text, sync: recreated.
 - [ ] Copy a text alone, sync: reported as having no marker, not deleted.
-- [ ] Selecting a text and running FLSPOTSYNC syncs its marker.
 
 ## Verify (phase 5, palette)
 - [ ] It builds. Most likely trouble spots: `PaletteSet` members in `SpotPalette` (`StateEventIndex.Hide`,
       `PaletteSetStyles`, `DockSides`, `AddVisual`) and the XAML.
 - [ ] FLSPOT, P: palette opens, dropdowns list the drawing's styles, current ones selected.
-- [ ] Change the current style in the palette, run FLSPOT: it uses it. FLSPOTSTYLE changes the palette's dropdown.
+- [ ] Change the current style in the palette, run FLSPOT: it uses it.
 - [ ] Select labels: picking a marker and its text adds one row. Picking again doesn't duplicate.
 - [ ] Add by style adds every label with that style; counts are right.
 - [ ] Change label to X, Sync: listed labels change, list clears, one UNDO reverts it all.
 - [ ] Erase a listed label, then Sync: no crash, it's reported as skipped.
 - [ ] Switch drawings: list clears, dropdowns show the other drawing's styles. Close the palette: list clears.
+
+## Verify (phase 6, nearest feature line)
+- [ ] FLSPOT asks only for spots (no feature line prompt); each lands on the nearest feature line.
+- [ ] Move a marker next to a different feature line, Sync: it jumps there and shows that line's values,
+      label and marker style unchanged.
+- [ ] A label where two feature lines meet stays on the same line over repeated syncs.
+- [ ] FLSPOTSTYLE, FLSPOTMARKER and FLSPOTSYNC are gone ("Unknown command").

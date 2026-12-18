@@ -46,7 +46,7 @@ namespace FeatureLineSpotLabels
         {
             InitializeComponent();
             RowList.ItemsSource = _rows;
-            CurrentStyles.Changed += SelectCurrentStyles;   // FLSPOTSTYLE / FLSPOTMARKER typed at the command line
+            CurrentStyles.Changed += SelectCurrentStyles;   // keeps the dropdowns in step if the styles change elsewhere
             UpdateCount();
         }
 

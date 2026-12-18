@@ -16,7 +16,7 @@
     <ComponentEntry AppName="FeatureLineSpotLabels"
                     Version="0.1.0"
                     ModuleName="./Contents/FeatureLineSpotLabels.dll"
-                    AppDescription="FLSPOT places labels, FLSPOTSTYLE/FLSPOTMARKER pick styles, FLSPOTSYNC re-snaps and updates labels"
+                    AppDescription="FLSPOT places labels on the nearest feature line; its Palette option picks styles, edits and syncs labels"
                     LoadOnAutoCADStartup="True" />
   </Components>
 </ApplicationPackage>

@@ -63,7 +63,7 @@ namespace FeatureLineSpotLabels
             var marker = (BlockReference)tr.GetObject(markerId, OpenMode.ForRead);
             LabelLink? link = LabelLink.Read(marker);
 
-            // The elevation Sync would give it: its linked feature line, at the marker's position.
+            // Elevation on the feature line it was last synced to (cheap; the next Sync may pick a nearer line).
             string elevation = "?";
             if (link?.FeatureLineHandle is Handle h && db.TryGetObjectId(h, out ObjectId lineId) && !lineId.IsErased
                 && tr.GetObject(lineId, OpenMode.ForRead) is FeatureLine featureLine)

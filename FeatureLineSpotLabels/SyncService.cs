@@ -23,25 +23,20 @@ namespace FeatureLineSpotLabels
     }
 
     /// <summary>
-    /// For each label: snaps the marker onto its feature line, moves the text by the same amount,
-    /// and rewrites the text from its style. Never changes rotation, and keeps any offset you gave the text.
+    /// For each label: snaps the marker onto the nearest feature line, moves the text by the same amount,
+    /// and rewrites the values. The label's styles, rotation and text offset are kept.
     /// </summary>
     /// <remarks>
-    /// Which feature line a label belongs to:
-    ///   1. If another feature line is closer to the marker than the linked one (by more than
-    ///      RelinkTolerance) and within SearchRadius, relink to it. This covers copies and markers
-    ///      moved to a different line.
-    ///   2. Otherwise, if the linked feature line still exists, snap back onto it.
-    ///   3. Otherwise (link missing, e.g. pasted from another drawing), link to the nearest
-    ///      feature line within SearchRadius.
-    ///   4. Otherwise report the label and leave it unchanged.
+    /// A label isn't tied to a feature line: every sync moves it to the nearest one, whichever that is.
+    /// The feature line handle in its XData only records the last one, for the palette's elevation column
+    /// and as the tie-breaker where two lines meet. Labels are skipped only if the drawing has no feature lines.
     /// </remarks>
     internal static class SyncService
     {
         public static SyncResult Sync(Database db, Transaction tr, IEnumerable<ObjectId> selectedIds)
         {
             var result = new SyncResult();
-            List<ObjectId> featureLineIds = FindModelSpaceFeatureLines(db, tr);
+            List<ObjectId> featureLineIds = FeatureLineSampler.FindModelSpaceFeatureLines(db, tr);
             var styles = new SpotStyleResolver(db, tr);
             double scale = LabelScale.ModelPerPaper(db);
 
@@ -51,11 +46,12 @@ namespace FeatureLineSpotLabels
                 LabelLink link = LabelLink.Read(marker)!;   // FindMarkers only returns tagged markers
                 Point3d oldSpot = marker.Position;
 
-                FeatureLine? featureLine = ChooseFeatureLine(db, tr, link, oldSpot, featureLineIds, out SpotSample sample);
+                FeatureLine? featureLine = FeatureLineSampler.Nearest(tr, featureLineIds, oldSpot, link.FeatureLineHandle,
+                                                                      out SpotSample sample);
                 if (featureLine == null)
                 {
                     result.NoFeatureLine++;
-                    result.Problems.Add($"{marker.Handle}: no feature line within {SpotLabelSettings.SearchRadius} units.");
+                    result.Problems.Add($"{marker.Handle}: the drawing has no feature lines.");
                     continue;
                 }
 
@@ -159,78 +155,6 @@ namespace FeatureLineSpotLabels
                 if (!claimed)
                     result.OrphanTexts.Add(text.Handle.ToString());
             }
-        }
-
-        private static FeatureLine? ChooseFeatureLine(Database db, Transaction tr, LabelLink link, Point3d spot,
-                                                      List<ObjectId> featureLineIds, out SpotSample sample)
-        {
-            FeatureLine? linked = OpenLinkedFeatureLine(db, tr, link);
-            SpotSample linkedSample = linked != null ? FeatureLineSampler.Sample(linked, spot) : default;
-
-            FeatureLine? nearest = null;
-            SpotSample nearestSample = default;
-            foreach (ObjectId id in featureLineIds)
-            {
-                var candidate = (FeatureLine)tr.GetObject(id, OpenMode.ForRead);
-                SpotSample s = FeatureLineSampler.Sample(candidate, spot);
-                if (nearest == null || s.PlanDistance < nearestSample.PlanDistance)
-                {
-                    nearest = candidate;
-                    nearestSample = s;
-                }
-            }
-
-            bool nearestInRange = nearest != null && nearestSample.PlanDistance <= SpotLabelSettings.SearchRadius;
-
-            // Rule 1: a different line is clearly closer and in range.
-            if (nearestInRange && (linked == null
-                    || nearestSample.PlanDistance < linkedSample.PlanDistance - SpotLabelSettings.RelinkTolerance))
-            {
-                sample = nearestSample;   // also covers rule 3 (no linked line)
-                return nearest;
-            }
-
-            // Rule 2: stay on the linked line.
-            if (linked != null)
-            {
-                sample = linkedSample;
-                return linked;
-            }
-
-            // Rule 4: nothing to attach to.
-            sample = default;
-            return null;
-        }
-
-        private static FeatureLine? OpenLinkedFeatureLine(Database db, Transaction tr, LabelLink link)
-        {
-            if (link.FeatureLineHandle is not Handle handle)
-                return null;
-
-            // The handle might not exist (deleted line, or a label pasted from another drawing),
-            // might point at something erased, or in theory at a non-feature-line object.
-            if (!db.TryGetObjectId(handle, out ObjectId id) || id.IsNull || id.IsErased)
-                return null;
-
-            return tr.GetObject(id, OpenMode.ForRead) as FeatureLine;
-        }
-
-        private static List<ObjectId> FindModelSpaceFeatureLines(Database db, Transaction tr)
-        {
-            // EDU: Every ObjectId knows its object's class (an RXClass) without opening the object.
-            // Checking ObjectClass first avoids opening every line, block and text in model space.
-            RXClass featureLineClass = RXObject.GetClass(typeof(FeatureLine));
-
-            var modelSpace = (BlockTableRecord)tr.GetObject(
-                SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-
-            var ids = new List<ObjectId>();
-            foreach (ObjectId id in modelSpace)
-            {
-                if (id.ObjectClass.IsDerivedFrom(featureLineClass))
-                    ids.Add(id);
-            }
-            return ids;
         }
     }
 }
