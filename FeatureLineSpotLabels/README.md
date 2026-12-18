@@ -2,7 +2,7 @@
 
 Spot elevation labels for Civil 3D feature lines. Civil 3D 2025 (.NET 10 update line).
 
-**Status: phase 5 (palette).** A label is two independent objects linked only by XData:
+**Status: version 1.0 (working version).** A label is two independent objects linked only by XData:
 - a **marker**: a block reference whose insertion point is the spot on the feature line, drawn from a
   Civil 3D marker style;
 - a **text**: a plain MText, styled from a Civil 3D surface spot elevation label style (or the plain
